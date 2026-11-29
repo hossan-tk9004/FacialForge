@@ -1,0 +1,34 @@
+# FacialForge
+
+[English](../README.md)
+
+FacialForgeは、顔の参照画像の撮影、表情画像の生成とレビュー、顔のシェイプキーの作成と修正を行うBlender・Loopcut用アドオンです。
+
+## インストール
+
+1. [GitHub Releases](https://github.com/hossan-tk9004/FacialForge/releases) のリリースに添付されたインストール用 `facial_forge_probe-<version>.zip` をダウンロードします。
+2. BlenderまたはLoopcutの **Preferences → Add-ons → Install from Disk** でZIPを選択し、**FacialForge** を有効にします。
+3. 3Dビューのサイドバーから **Facial Forge → Open Facial Forge** を押します。
+
+WindowsのBlender 5.1.1とLoopcut（Blender 5.2.2）で、ZIPからのインストールとアドオンの再読み込みを確認しています。
+
+## 使いはじめる
+
+1. **Setting / 撮影・入力** で作業フォルダを選びます。初回起動時には、ドキュメントに既定の作業フォルダを作成できます。
+2. 撮影するメッシュを選びます。Neutralの正面プレビューで構図を調整し、5方向を撮影します。
+3. 表情画像を生成するときは、別途用意した対応参照セットの `manifest.json` を指定します。
+4. 生成した画像を確認・承認し、変形対象メッシュを選んで造形を開始します。
+
+Loopcutで造形するときは、Loopcutの接続設定を使います。通常のBlenderから自動造形する場合は、Codexと接続済みのBlenderMCPサーバーが必要です。画像生成や自動造形を実行すると、選択した画像や指示が設定した経路へ送られ、利用枠やクレジットを消費する場合があります。
+
+## 既存の作業フォルダ
+
+旧アドオン `loopcut_image_probe` から更新する場合は、旧版を無効化してからFacialForgeを有効にします。既存の作業フォルダを指定すると、設定・画像・中断ジョブを読み込めます。造形を再開するには、対応する作業用 `.blend` も保持してください。
+
+## プレビューと自動保存
+
+正面プレビューには一時シーンを使い、プレビューを閉じたときや作業用 `.blend` の保存前に削除します。プレビュー中にBlenderの自動保存が実行された後にクラッシュした場合、復旧ファイルに一時シーンが含まれることがあります。
+
+## ライセンス
+
+[本体のライセンス](../LICENSE)と、同梱するBlender Agent Skillsの[ライセンス](../vendor/blender-skills/LICENSE)・[取り込み元](../vendor/blender-skills/UPSTREAM.json)を参照してください。

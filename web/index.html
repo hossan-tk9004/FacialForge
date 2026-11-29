@@ -1,0 +1,247 @@
+<!doctype html><html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Facial Forge v0.5 - Single Workspace</title><style>
+:root{font:13px 'Segoe UI',Meiryo,sans-serif;color:#e7edf7;background:#0c111b}*{box-sizing:border-box}body{margin:0}button,input,textarea,select{font:inherit}button{background:#263a54;color:#eaf2ff;border:1px solid #435875;border-radius:6px;padding:6px 10px;cursor:pointer}button:hover{background:#345477}button.primary{background:#296bc7}button.ok{background:#1e6b56}button.warn{background:#745032}button:disabled{opacity:.48;cursor:not-allowed}.header{display:flex;justify-content:space-between;align-items:center;background:#111c2d;border-bottom:1px solid #334359;padding:10px 18px;gap:12px}.header h1{font-size:20px;margin:0}.muted,.hint{color:#94a8c1;font-size:11px}.badge{border:1px solid #3b5270;padding:5px 9px;border-radius:18px;font-size:11px}.shell{padding:10px 14px;display:flex;flex-direction:column;gap:9px;height:calc(100vh - 50px);min-height:650px}.panel{background:#162235;border:1px solid #344860;border-radius:8px;padding:10px 12px;min-width:0}.panel h2{font-size:13px;margin:0 0 9px;border-left:3px solid #62a1ef;padding-left:8px}.config{display:grid;grid-template-columns:1fr 1fr;gap:10px}.field{display:flex;align-items:center;gap:7px;min-width:0}.field label{min-width:120px;color:#b4c5dd;font-size:11px}input[type=text],input[type=number],textarea,select{background:#0c1726;color:#e6edf9;border:1px solid #405572;border-radius:5px;padding:6px;min-width:0}input[type=text]{flex:1;width:100%}textarea{width:100%;resize:vertical;min-height:48px}.toolbar{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.workspace{display:grid;grid-template-columns:180px minmax(0,1fr);gap:10px;flex:1;min-height:0}.listPanel{display:flex;flex-direction:column;min-height:0}.poseList{overflow:auto;flex:1;min-height:0;display:flex;flex-direction:column;gap:4px}.poseItem{display:flex;align-items:center;gap:7px;padding:5px;text-align:left;width:100%;background:#101a2a;border:1px solid #2a3a51}.poseItem.active{border:1px solid #80b9ff;background:#204065}.poseItem img,.poseItem .notready{width:54px;height:54px;object-fit:cover;flex:0 0 54px;border-radius:4px}.notready{background:#253449;display:grid;place-items:center;color:#a8b8cc;font-size:10px}.poseItem b{font-size:11px;overflow-wrap:anywhere}.poseItem small{display:block;color:#96aac2;margin-top:4px}.detail{min-height:0;overflow:auto;display:flex;flex-direction:column;gap:9px;scrollbar-color:#506787 #152235}.titleline{display:flex;align-items:center;justify-content:space-between;gap:10px}.angles{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:7px}.angle{border:1px solid #33485f;background:#101b2b;border-radius:7px;padding:7px;min-width:0}.angle.approved{border-color:#3b9676}.angle.feedback{border-color:#c48b58}.angle .image{width:100%;aspect-ratio:1.25;object-fit:contain;background:#243348;border-radius:4px}.angleHead{display:flex;justify-content:space-between;gap:5px;font-size:11px;margin-bottom:5px}.angle textarea{font-size:11px;min-height:43px;margin-top:5px}.twobuttons{display:flex;gap:4px;margin-top:5px}.twobuttons button{flex:1;font-size:10px;padding:5px 2px}.row{display:flex;align-items:center;gap:7px;flex-wrap:wrap}.spread{justify-content:space-between}.subrow{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;margin-top:7px}.subrow textarea{min-height:37px}.weights .angle .image{display:none}.weightline{display:grid;grid-template-columns:46px minmax(0,1fr) 40px;gap:4px;align-items:center;font-size:10px;margin-top:7px}input[type=range]{width:100%;accent-color:#72a7f3}input[type=number]{width:40px;padding:3px}.weights .angle textarea{min-height:35px}.bottom{display:grid;grid-template-columns:1.2fr 1fr 210px;gap:10px;min-height:145px;max-height:170px}.bottom .panel{display:flex;flex-direction:column;min-height:0}.log{background:#091321;color:#a9c6e8;font:11px Consolas,monospace;border:1px solid #34475c;border-radius:5px;white-space:pre-wrap;overflow:auto;flex:1;padding:8px}.promptBox{flex:1;min-height:55px;font-size:11px}.smallbtn{font-size:11px;padding:5px 8px}.compact{margin-top:6px}.status{font-size:11px;color:#a9c1df}.connections{display:grid;grid-template-columns:1fr;gap:5px}.connections label{font-size:11px;color:#b4c5da}.progress{height:6px;background:#0a1625;border-radius:4px;overflow:hidden;flex:1;min-width:60px}.bar{height:100%;background:#4b98eb;width:0}.mobileOnly{display:none}@media(max-width:1250px){.shell{height:auto;min-height:100vh}.workspace{min-height:650px}.bottom{grid-template-columns:1fr 1fr}.bottom .panel:last-child{grid-column:span 2}.angles{gap:4px}.angle{padding:5px}}@media(max-width:900px){.config,.bottom{grid-template-columns:1fr}.bottom .panel:last-child{grid-column:auto}.workspace{grid-template-columns:130px minmax(0,1fr)}.poseItem img,.poseItem .notready{width:38px;height:38px;flex-basis:38px}.angles{grid-template-columns:repeat(3,minmax(0,1fr))}}@media(max-width:620px){.workspace{grid-template-columns:1fr}.poseList{flex-direction:row;max-height:85px}.poseItem{min-width:130px}.angles{grid-template-columns:repeat(2,minmax(0,1fr))}.field{flex-wrap:wrap}.field label{min-width:100%}}
+
+/* v0.3: anchored bottom dock and compact one-line header */
+html,body{height:100%;overflow:hidden}.header{height:38px;padding:3px 12px;flex-shrink:0}.header h1{font-size:15px;white-space:nowrap}.header .badge{padding:3px 7px}.header button{padding:3px 7px}.shell{height:calc(100dvh - 38px);min-height:0;padding:0;gap:0;display:flex;flex-direction:column;overflow:hidden}.scrollStage{flex:1;min-height:0;overflow-y:auto;padding:9px 12px;display:flex;flex-direction:column;gap:8px}.fold,.editFold{flex-shrink:0}.fold summary,.editFold>summary{display:list-item;cursor:pointer;user-select:none;font-weight:650;font-size:13px;color:#e6efff;padding:3px 6px;list-style-position:inside}.fold[open]>summary{margin-bottom:10px}.editFold{background:#162235;border:1px solid #344860;border-radius:8px;padding:7px 9px}.editFold>summary{padding:3px 5px}.editFold[open]>summary{margin-bottom:7px}.editFold>.panel{padding:5px 7px;margin-bottom:8px}.editFold>.workspace{min-height:600px;height: min(85vh,1000px)}.editFold .detail{overflow-y:auto}.dockResize{height:13px;flex:none;cursor:ns-resize;background:#26374e;border-top:1px solid #405a76;border-bottom:1px solid #405a76;color:#9fb8d4;text-align:center;font-size:9px;line-height:11px;user-select:none}.dockResize:hover{background:#39618b}.bottom{height:var(--dock-height,190px);min-height:100px;max-height:65dvh;flex:none;padding:8px 12px 10px;background:#0c111b;grid-template-columns:1.2fr 1fr 205px;overflow:hidden}.bottom .panel{min-height:0;padding:7px 9px}.bottom .panel h2{margin-bottom:5px;font-size:12px}.bottom textarea{resize:none}.modelOutput{margin-top:10px;border-top:1px solid #334860;padding-top:9px;display:flex;flex-direction:column;gap:6px}.modelOutput textarea{min-height:73px;resize:vertical;font:11px Consolas,monospace}.neutralAdjust{display:flex;gap:12px;flex-wrap:wrap;margin:12px 0}.neutralAdjust label{display:flex;align-items:center;gap:5px;font-size:11px}.neutralAdjust input{width:95px}.neutralAdjust select{padding:3px}.neutralView{border:1px solid #344860;border-radius:6px;padding:7px;background:#101b2b;min-width:0}.neutralView img{width:100%;aspect-ratio:1.25;object-fit:contain;background:#253449}.neutralView .notready{width:100%;aspect-ratio:1.25;height:auto}.neutralView b{font-size:11px}.modelOutput .row{justify-content:flex-end}
+@media(max-width:1250px){.shell{height:calc(100dvh - 38px);min-height:0}.bottom{grid-template-columns:1fr 1fr 205px}.bottom .panel:last-child{grid-column:auto}.editFold>.workspace{min-height:700px}}@media(max-width:850px){.bottom{grid-template-columns:1fr 1fr}.bottom .panel:last-child{display:none}.header{gap:5px}.header h1{font-size:12px}.editFold>.workspace{grid-template-columns:135px minmax(0,1fr)}}@media(max-width:640px){.bottom{grid-template-columns:1fr 1fr}.editFold>.workspace{grid-template-columns:115px minmax(0,1fr)}.poseList{flex-direction:column;max-height:none}.poseItem{min-width:0}.angles{grid-template-columns:repeat(2,minmax(0,1fr))}}
+
+/* v0.4: independent modeling fold and gap-free flexible editor */
+.scrollStage{overflow:hidden;min-height:0;gap:7px;}
+.editFold[open]{display:flex;flex-direction:column;flex:1 1 auto;min-height:0;overflow:hidden;}
+.editFold:not([open]){flex:0 0 auto;}
+.editFold[open]>.workspace{flex:1 1 auto;height:auto;min-height:0;overflow:hidden;}
+.editFold[open]>.editToolbar{flex:none;}
+.modelFold{flex:0 0 auto;overflow:auto;max-height:min(44dvh,420px);}
+.modelFold[open]>.config{margin-top:6px;}
+.editFold:not([open]) + .modelFold[open]{flex:1 1 auto;max-height:none;}
+@media(max-width:1250px){.editFold[open]>.workspace{min-height:0;height:auto}.shell{height:calc(100dvh - 38px)}}
+@media(max-height:650px){.modelFold{max-height:40dvh}.header{height:34px}.shell{height:calc(100dvh - 34px)}}
+
+/* v0.5: independent resizable layout and compact outliner */
+.scrollStage{min-height:0;overflow:hidden;display:flex;flex-direction:column}
+.editFold[open]{flex:1 1 0;min-height:0}
+.editFold[open]>.workspace{flex:1 1 0;min-height:0;overflow:hidden}
+.listPanel{min-height:0;overflow:hidden}.poseList{min-height:0;height:0;flex:1 1 0;overflow-y:auto;overscroll-behavior:contain;scrollbar-color:#597594 #101b2b}
+.detail{min-height:0;overflow-y:auto}
+.modelFold[open]{flex:0 1 var(--model-height,230px);min-height:72px;max-height:none;overflow-y:auto;overscroll-behavior:contain}
+.modelFold:not([open]){flex:0 0 auto;max-height:none}
+.editFold:not([open])+.modelResize+.modelFold[open]{flex:1 1 0;max-height:none}
+.modelResize{height:10px;flex:none;cursor:ns-resize;user-select:none;text-align:center;line-height:8px;font-size:9px;border:1px solid #3e536a;background:#21334a;color:#a7bbd5;border-radius:4px}
+.modelResize:hover{background:#355576}
+#modelMemo,#expressionFeedback{resize:none;max-width:100%;min-width:0;overflow:auto}
+.subrow{min-width:0}.subrow>textarea{min-width:0;max-width:100%}
+.objectFold{border:1px solid #3b516b;border-radius:6px;background:#101b2b;margin:7px 0;padding:5px;min-width:0}
+.objectFold>summary{cursor:pointer;font-size:11px;color:#d3e5ff;user-select:none}
+.outliner{margin-top:7px;max-height:160px;overflow:auto;background:#0b1524;border:1px solid #2b415b;border-radius:5px;padding:5px}
+.objectRow{display:flex;align-items:center;gap:6px;font-size:11px;padding:3px 5px;white-space:nowrap}
+.objectRow:hover{background:#233c59}.objectRow input{flex:none}.objectRow .objname{overflow:hidden;text-overflow:ellipsis}
+.objectRow .objtype{font-size:10px;color:#8499b7;margin-left:auto}
+.treeGroup{padding-left:13px;border-left:1px solid #32455c;margin-left:7px}
+.treeGroupTitle{font-size:11px;color:#97b7d9;padding:4px 3px;cursor:pointer}
+@media(max-width:850px){.poseList{flex-direction:column;max-height:none}.modelFold[open]{min-height:70px}}
+
+/* v0.6: stable two-split sizing and neutral isolation */
+.scrollStage{overflow:hidden;min-height:0}
+.editFold[open]{flex:1 1 0;min-height:0;overflow:hidden}
+.editFold[open]>.workspace{min-height:0;flex:1 1 0;overflow:hidden}
+.modelFold[open]{flex:0 0 var(--model-height,230px);height:var(--model-height,230px);min-height:0;max-height:none;overflow-y:auto}
+.editFold:not([open])+.modelResize+.modelFold[open]{flex:1 1 0;height:auto;min-height:0;overflow-y:auto}
+.poseList{overflow-y:auto;min-height:0;flex:1 1 0;height:0}
+.modelResize,.dockResize{touch-action:none}
+
+/* v0.7: model section is NOT draggable; edit fills the remaining space. */
+.scrollStage{display:flex;flex-direction:column;min-height:0;overflow:hidden;gap:7px}
+.editFold[open]{display:flex;flex-direction:column;flex:1 1 0;min-height:0;overflow:hidden}
+.editFold[open]>.workspace{display:grid;flex:1 1 0;min-height:0;height:0;overflow:hidden}
+.editFold[open]>.workspace>.listPanel{display:flex;flex-direction:column;min-height:0;overflow:hidden}
+.editFold[open] .poseList{height:0;flex:1 1 0;min-height:0;overflow-y:auto;overflow-x:hidden}
+.editFold[open]>.workspace>.detail{height:100%;min-height:0;overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain}
+.modelFold[open]{flex:0 0 auto;height:auto;max-height:min(38dvh,340px);overflow-y:auto;min-height:0}
+.modelFold:not([open]){flex:0 0 auto;height:auto}
+/* Preserve compact layout when edit is collapsed. */
+.editFold:not([open])+.modelFold[open]{flex:0 0 auto;max-height:min(38dvh,340px)}
+.bottom{max-height:calc(100dvh - 100px)}
+
+/* v0.8: keep the editor's real grid track visible; only its two columns scroll. */
+.scrollStage:has(> #editFold[open]){display:grid;grid-template-rows:auto minmax(0,1fr) auto;align-content:stretch;min-height:0;overflow:hidden}
+.scrollStage:has(> #editFold:not([open])){display:flex;flex-direction:column}
+.editFold[open]{display:grid;grid-template-rows:auto auto minmax(0,1fr);height:100%;min-height:0;min-width:0;overflow:hidden;flex:none}
+.editFold[open] > summary{min-height:24px}
+.editFold[open] > .editToolbar{min-height:0;flex:none}
+.editFold[open] > .workspace{display:grid;grid-template-columns:180px minmax(0,1fr);height:auto;min-height:0;min-width:0;overflow:hidden;flex:none}
+.editFold[open] > .workspace > .listPanel{height:100%;min-height:0;overflow:hidden}
+.editFold[open] .poseList{height:auto;min-height:0;overflow-y:auto;overflow-x:hidden;flex:1 1 auto}
+.editFold[open] > .workspace > .detail{height:100%;min-height:0;overflow-y:auto;overflow-x:hidden}
+@media(max-width:850px){.editFold[open] > .workspace{grid-template-columns:135px minmax(0,1fr)}}
+@media(max-width:640px){.editFold[open] > .workspace{grid-template-columns:115px minmax(0,1fr)}}
+
+/* v0.9: reserve an accessible editor header and scroll the two editor panes. */
+.scrollStage:has(> #editFold[open]){
+  grid-template-rows:auto minmax(54px,1fr) auto;
+  overflow-y:auto;
+  overscroll-behavior:contain;
+}
+.editFold[open]{min-height:54px;grid-template-rows:auto auto minmax(0,1fr);}
+.editFold[open]>.workspace{min-height:0;max-height:100%;overflow:hidden;}
+.editFold[open]>.workspace>.listPanel{min-height:0;overflow:hidden;}
+.editFold[open] .poseList{min-height:0;max-height:100%;overflow-y:scroll!important;overflow-x:hidden;scrollbar-gutter:stable;overscroll-behavior:contain;}
+.editFold[open]>.workspace>.detail{min-height:0;max-height:100%;overflow-y:auto;overscroll-behavior:contain;}
+/* Under extremely short viewports, permit scrolling of the editor body itself. */
+@media(max-height:650px){.scrollStage:has(> #editFold[open]){grid-template-rows:auto minmax(54px,1fr) auto}}
+
+/* v0.10: robust nested scrolling. Keep both columns as genuine scroll containers. */
+.scrollStage:has(> #editFold[open]){overflow:hidden;min-height:0;grid-template-rows:auto minmax(54px,1fr) auto;}
+.editFold[open]{min-height:54px;min-width:0;overflow:hidden;grid-template-rows:auto auto minmax(0,1fr);}
+.editFold[open] > .workspace{min-height:0;min-width:0;height:100%;max-height:none;overflow:hidden;align-items:stretch;}
+.editFold[open] > .workspace > .listPanel{display:flex;flex-direction:column;min-height:0;height:100%;max-height:100%;overflow:hidden;}
+.editFold[open] .poseList{display:flex;flex-direction:column;flex:1 1 0;min-height:0;height:auto;max-height:none;overflow-y:scroll!important;overflow-x:hidden;scrollbar-gutter:stable;overscroll-behavior-y:contain;}
+.editFold[open] .poseList > .poseItem{flex:0 0 auto;min-height:66px;}
+.editFold[open] > .workspace > .detail{height:100%;min-height:0;max-height:100%;overflow-y:scroll!important;overflow-x:hidden;scrollbar-gutter:stable;overscroll-behavior-y:contain;}
+.editFold[open] > .workspace > .detail > .panel{flex:0 0 auto;}
+
+/* v0.11: Single stage scroll prevents inaccessible content at short viewport heights.
+   The editor uses a content-sized track rather than absorbing the entire remaining stage.
+   This removes the unused blank space between editor and modeling sections. */
+.scrollStage,
+.scrollStage:has(> #editFold[open]),
+.scrollStage:has(> #editFold:not([open])){
+  display:flex!important;
+  flex-direction:column!important;
+  align-content:normal!important;
+  justify-content:flex-start!important;
+  overflow-y:auto!important;
+  overflow-x:hidden!important;
+  min-height:0;
+  overscroll-behavior-y:contain;
+  scrollbar-gutter:stable;
+}
+.editFold[open]{
+  display:flex!important;
+  flex-direction:column!important;
+  flex:0 0 auto!important;
+  height:auto!important;
+  min-height:54px!important;
+  overflow:visible!important;
+}
+.editFold[open] > summary,
+.editFold[open] > .editToolbar{flex:0 0 auto!important;}
+.editFold[open] > .workspace{
+  display:grid!important;
+  flex:0 0 auto!important;
+  height:clamp(280px, 52dvh, 620px)!important;
+  min-height:280px!important;
+  max-height:none!important;
+  overflow:hidden!important;
+  align-items:stretch;
+}
+.editFold[open] > .workspace > .listPanel,
+.editFold[open] > .workspace > .detail{
+  height:100%!important;
+  min-height:0!important;
+  max-height:100%!important;
+}
+.editFold[open] > .workspace > .listPanel{display:flex;flex-direction:column;overflow:hidden!important;}
+.editFold[open] .poseList{flex:1 1 auto!important;height:auto!important;min-height:0!important;overflow-y:scroll!important;overflow-x:hidden!important;}
+.editFold[open] > .workspace > .detail{overflow-y:scroll!important;overflow-x:hidden!important;}
+.modelFold,.modelFold[open],.modelFold:not([open]){
+  flex:0 0 auto!important;
+  height:auto!important;
+  max-height:none!important;
+}
+.modelFold[open]{max-height: min(42dvh,420px)!important;overflow-y:auto!important;}
+/* No artificially expanding section when expression editor is folded. */
+.editFold:not([open])+.modelFold[open]{flex:0 0 auto!important;}
+/* v0.12: adjustable expression-level text fields within editor bounds */
+#expressionFeedback,#modelMemo{
+  resize:vertical!important;
+  min-height:38px!important;
+  max-height:min(260px,42dvh)!important;
+  overflow-y:auto!important;
+  width:100%!important;
+  max-width:100%!important;
+  box-sizing:border-box!important;
+}
+#reviewSection .subrow,#weightsSection .subrow{min-width:0;align-items:start}
+#reviewSection .subrow>textarea,#weightsSection .subrow>textarea{min-width:0;max-width:100%;}
+
+/* v0.13 experiment: independent upper and modeling scroll panes, no collapse controls */
+.shell{display:flex!important;flex-direction:column!important;overflow:hidden!important}
+.scrollStage,.scrollStage:has(> #editFold[open]),.scrollStage:has(> #editFold:not([open])){
+ flex:1 1 0!important;min-height:75px!important;height:auto!important;display:flex!important;
+ flex-direction:column!important;overflow-y:auto!important;overflow-x:hidden!important;padding:9px 12px!important;gap:8px!important;
+}
+.editFold,.editFold[open]{display:flex!important;flex-direction:column!important;flex:0 0 auto!important;height:auto!important;min-height:0!important;overflow:visible!important;}
+.sectionHeading{font-weight:650;font-size:13px;color:#e6efff;padding:3px 6px;margin-bottom:8px;flex:none;}
+.editFold>.workspace,.editFold[open]>.workspace{display:grid!important;grid-template-columns:180px minmax(0,1fr);height:clamp(280px,52dvh,620px)!important;min-height:280px!important;flex:0 0 auto!important;overflow:hidden!important;}
+.editFold>.workspace>.listPanel,.editFold>.workspace>.detail{min-height:0!important;height:100%!important;max-height:100%!important;}
+.editFold .listPanel{display:flex;flex-direction:column;overflow:hidden}
+.editFold .poseList{height:auto!important;flex:1 1 0!important;min-height:0!important;overflow-y:scroll!important;overflow-x:hidden!important;}
+.editFold .poseList>.poseItem{flex:0 0 auto;min-height:66px}
+.editFold .detail{overflow-y:scroll!important;overflow-x:hidden!important;}
+.modelResize{height:12px;min-height:12px;flex:0 0 12px;cursor:ns-resize;text-align:center;user-select:none;background:#26374e;border-top:1px solid #405a76;border-bottom:1px solid #405a76;color:#9fb8d4;font-size:9px;line-height:10px;touch-action:none}
+.modelResize:hover{background:#39618b}
+.modelFold,.modelFold[open],.modelFold:not([open]){box-sizing:border-box;display:block!important;flex:0 0 var(--model-height,225px)!important;height:var(--model-height,225px)!important;min-height:85px!important;max-height:none!important;overflow-y:auto!important;overflow-x:hidden!important;margin:0 12px!important;scrollbar-gutter:stable;}
+.modelFold .config{margin-top:6px}
+.bottom{flex:0 0 var(--dock-height,190px)!important;height:var(--dock-height,190px)!important;max-height:none!important;min-height:100px!important}
+.dockResize{touch-action:none}
+@media(max-width:850px){.editFold>.workspace{grid-template-columns:135px minmax(0,1fr)}}
+@media(max-width:640px){.editFold>.workspace{grid-template-columns:115px minmax(0,1fr)}}
+
+/* v0.14: top edge drag controls upper viewport; modeling pane follows the edge */
+.shell>.scrollStage{flex:0 0 var(--upper-height,420px)!important;height:var(--upper-height,420px)!important;min-height:75px!important;max-height:none!important;overflow-y:auto!important;overscroll-behavior:contain;}
+.shell>.modelFold,.shell>.modelFold[open],.shell>.modelFold:not([open]){flex:1 1 0!important;height:auto!important;min-height:85px!important;max-height:none!important;overflow-y:auto!important;}
+.shell>.modelResize{flex:0 0 12px!important;}
+.shell>.dockResize{flex:0 0 13px!important;}
+.shell>.bottom{flex:0 0 var(--dock-height,190px)!important;}
+
+/* v0.15: explicit upper height overrides historical :has() flex rules */
+body .shell > #upperStage{flex:0 0 var(--upper-height,420px)!important;height:var(--upper-height,420px)!important;min-height:75px!important;max-height:none!important;overflow-y:auto!important;}
+body .shell > #modelResize{position:relative;z-index:3;cursor:ns-resize!important;touch-action:none;}
+
+/* v0.16: upper pane content is anchored to its draggable lower edge.
+   Override v0.13's fixed 52dvh workspace size and intrinsic editFold height. */
+body .shell > #upperStage {display:flex!important;flex-direction:column!important;align-items:stretch!important;}
+body #upperStage > #settingsFold {flex:0 0 auto!important;}
+body #upperStage > #editFold {
+ display:flex!important;flex-direction:column!important;
+ flex:1 0 220px!important;height:auto!important;min-height:220px!important;
+ overflow:hidden!important;
+}
+body #upperStage > #editFold > .editToolbar {flex:0 0 auto!important;}
+body #upperStage > #editFold > .workspace {
+ display:grid!important;flex:1 1 auto!important;
+ height:auto!important;min-height:0!important;max-height:none!important;
+ overflow:hidden!important;align-items:stretch!important;
+}
+body #upperStage > #editFold > .workspace > .listPanel,
+body #upperStage > #editFold > .workspace > .detail {
+ min-height:0!important;height:100%!important;max-height:100%!important;
+}
+body #upperStage > #editFold .poseList {min-height:0!important;overflow-y:scroll!important;}
+body #upperStage > #editFold > .workspace > .detail {overflow-y:auto!important;}
+#settingsFold .settingsColumn{display:flex;flex-direction:column;gap:8px;width:100%}#settingsFold .settingsRow{display:grid;grid-template-columns:120px minmax(0,1fr) 245px;width:100%}#settingsFold .modelChoices{grid-column:2 / -1}#settingsFold .settingsActions{display:flex;align-items:center;gap:7px;flex-wrap:wrap}.neutralCaptureButtons button{white-space:nowrap}@media(max-width:650px){#settingsFold .settingsRow{grid-template-columns:120px minmax(0,1fr)}#settingsFold .settingsActions{grid-column:2}}
+.poseItem.symmetryDisabled{opacity:.42;filter:grayscale(1);cursor:not-allowed}.poseItem.symmetryDisabled small{color:#a8b2c0}.jointPanels{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:9px}.jointPanel{border:1px solid #405572;border-radius:6px;padding:9px;min-width:0}.jointPanel p{overflow-wrap:anywhere;margin-bottom:0}@media(max-width:650px){.jointPanels{grid-template-columns:1fr}}#reviewSection :disabled,#weightsSection input:disabled,#weightsSection textarea:disabled{opacity:.45;cursor:not-allowed}</style></head><body><header class="header"><div><h1>◈ Facial Forge <span class="hint">バージョン取得中…</span></h1></div><div class="row"><span class="badge">● Offline Demo / 未接続</span></div></header>
+<div class="shell"><div class="scrollStage" id="upperStage"><details class="panel fold" id="settingsFold" open><summary>Setting / 撮影・入力</summary><div class="config settingsColumn"><div class="field settingsRow"><label for="datasetPath">MetaHuman表情セット</label><input type="text" id="datasetPath" placeholder="manifest.json / 既存表情セット"><div class="settingsActions"><button id="loadDataset">読み込み</button><button id="captureUE">新しく生成（UE）</button></div></div><div class="field settingsRow"><label for="codexPath">接続先 Codex</label><input id="codexPath" type="text" placeholder="codex.exe のパス"><div class="settingsActions"><button id="autoCodex">自動セット</button></div></div><div class="field settingsRow"><label for="characterName">対象キャラ名</label><input id="characterName" type="text" placeholder="Character_01"><div class="settingsActions"><span class="badge">UE MCP: 未接続</span><span class="badge">Loopcut: 未接続</span></div></div><div class="field settingsRow"><label for="modelMode">モデルの選択</label><div class="modelChoices"><select id="modelMode"><option value="AUTO">自動</option><option value="MANUAL">手動</option></select><select id="manualModel" aria-label="AIモデル"><option value="">モデル一覧を取得中…</option></select><select id="manualEffort" aria-label="推論強度"><option value="low">低</option><option value="medium">中</option><option value="high">高</option><option value="xhigh">非常に高</option></select></div></div></div></details>
+<section class="editFold" id="editFold"><div class="sectionHeading">表情セットの編集</div><div class="panel editToolbar"><details id="generationControlsFold" class="generationControlsFold" open><summary>画像生成設定・バッチ操作</summary><div class="editTopGrid">
+<div class="promptColumn"><label for="generationNote">画像生成時の共通追加プロンプト（キャラクターらしさ、造形上の注意など）</label><textarea id="generationNote" rows="6" placeholder="キャラクターらしさ、造形上の注意などを入力
+Enterで改行できます"></textarea></div>
+<div class="batchColumn"><div class="batchRow"><label for="batchSelect">Batchの指定：<select id="batchSelect"></select></label><button class="primary" id="simulateBatch">バッチの画像を生成</button></div><div class="batchRow"><div class="batchInput"><label for="batchNumbers">バッチを指定して実行</label><input id="batchNumbers" type="text" placeholder="例：1,3,5"></div><button class="primary" id="runSelectedBatches">指定バッチを実行</button></div><div class="batchRow"><span></span><button id="runAllBatches" class="allBatchButton">全バッチの画像を生成</button></div><div class="batchRow optionRow"><span>生成オプション：</span><div class="batchOptions"><label><input id="missingOnly" type="checkbox" checked>不足画像のみを生成する</label><label><input id="tileGeneration" type="checkbox" checked>5方向をタイルで一括生成（実験）</label><label><input id="symmetryMode" type="checkbox">左右対称（右側のAI生成を省略）</label></div></div><div class="hint" id="batchScopeHint"></div></div>
+</div></details><div class="toolbar generationFooter" id="generationFooter"><button id="stopJob" class="smallbtn warn">停止</button></div></div>
+<div class="workspace"><aside class="panel listPanel"><h2>表情一覧（53）</h2><div class="toolbar compact" style="margin-bottom:7px"><input id="filterPose" type="text" placeholder="表情を検索" style="min-width:0;width:100%"></div><div class="row compact"><label class="hint"><input type="checkbox" id="previewExpression">表情プレビュー</label><span class="hint" id="expressionPreviewHint" role="status"></span></div><div id="approvalSummary" class="approvalSummary"><span id="countLabel" class="status" role="status" aria-live="polite">0 / 265 承認</span><div class="progress" role="progressbar" aria-label="全体の画像承認状況" aria-valuemin="0" aria-valuemax="265" aria-valuenow="0" id="approvalProgress"><div class="bar" id="progressBar"></div></div></div><div class="poseList" id="poseList"></div></aside><div class="detail"><section class="panel" id="neutralSection" style="display:none"><div class="titleline"><h2>▼ Neutral / Blender撮影・確認</h2><span class="badge" id="neutralState">未撮影</span></div><p class="hint">Neutralは表情生成対象ではありません。Blender撮影または既存5方向画像の読み込みで設定します。</p><details class="objectFold" id="captureObjectsFold"><summary>撮影対象メッシュ <span id="captureMeshCount" class="hint"></span></summary><div class="toolbar" style="margin:6px 0"><button class="smallbtn" id="reloadCaptureMeshes">再読み込み</button><span class="hint">選択したメッシュのみ撮影対象</span></div><div class="outliner" id="captureTargets"></div></details><div class="row" style="margin:8px 0"><label for="neutralPath" class="hint">対象キャラ Neutral</label><input type="text" id="neutralPath" placeholder="5方向 Neutral 画像フォルダ" style="flex:1 1 260px;min-width:150px"><button id="loadNeutral" class="smallbtn">読み込み</button><span class="row neutralCaptureButtons" style="flex-wrap:nowrap"><button id="neutralCaptureDetail" class="primary smallbtn">Blenderで5方向撮影</button><button id="neutralPreview" class="smallbtn">正面プレビュー</button></span></div><div class="neutralAdjust"><label>解像度 <select id="neutralResolution"><option>512</option><option selected>1024</option><option>2048</option></select></label></div><div class="angles" id="neutralAngles"></div><p class="hint">Blenderの正面プレビューで撮影範囲と位置を調整し、「この構図を使う」で確定してから5方向を撮影します。</p></section><section class="panel" id="reviewSection"><div class="titleline"><h2>▼ 生成したリファレンス画像に対するレビュー・承認</h2><span class="row" style="flex-wrap:nowrap"><span id="poseState" class="badge">未承認</span><button id="reloadPoseImages" type="button" aria-label="表示中の表情画像を再読み込み" title="表示中の表情画像を再読み込み（再生成はしません）" style="width:28px;height:28px;padding:0;border-radius:50%;font-size:19px;line-height:1">↻</button></span></div><div class="row spread"><strong id="selectedTitle">jawOpen</strong><span class="hint">角度ごとにFeedback・承認を設定</span></div><div id="poseActions" class="toolbar compact"><button id="generatePose" class="smallbtn primary">この表情の未生成画像を生成</button><button id="generatePoseAll" class="smallbtn primary">この表情の画像をすべて生成</button><button id="mirrorPose" class="smallbtn" title="左・右どちらを表示中でも、対応する左表情から右表情を反転作成します">左表情から右を反転作成</button></div><div class="angles" id="reviewAngles" style="margin-top:7px"></div><div class="subrow"><textarea id="expressionFeedback" placeholder="表情全体に対するレビュー／再生成指示"></textarea><div class="row"><button id="regenAll" class="warn smallbtn">5アングル再生成</button><button id="approveAll" class="ok smallbtn">5アングルすべて承認</button></div></div></section>
+<section class="panel" id="weightsSection"><div class="row" style="margin-bottom:9px"><h2 style="margin-bottom:0">▼ モデリング時の指示</h2><button id="copyOppositeSettings" class="smallbtn">反対側から設定をコピー</button></div><div class="angles weights" id="weightAngles"></div><div class="subrow"><textarea id="modelMemo" placeholder="表情全体に対する追加プロンプト（唇の厚み維持、自然な立体構造など）"></textarea><span class="hint">ウエイト：0–100</span></div><div id="mouthCloseDependencies" class="panel" hidden><b>mouthClose：2つの本番シェイプから差分計算</b><p>Basis + jawOpen_mouthClose − jawOpen。AI・角度別の重み・追加プロンプトは使用しません。計算結果は別候補として保持し、本番への適応は下のボタンで行います。</p><div id="mouthCloseSources"></div><p id="mouthCloseState" role="status"></p><p class="hint">未適応の候補は計算に使いません。計算元を本番へ適応してから作成してください。元シェイプを変更した場合は再計算が必要です。</p></div><div class="toolbar compact"><button id="runPoseModel" class="primary smallbtn" disabled>Blenderで造形開始</button><button id="mirrorShape" class="smallbtn">反対側の表情から造形する</button><button id="makePosePrompt" class="smallbtn">プロンプト出力</button><label class="hint" id="poseSculptSymmetryLabel"><input type="checkbox" id="poseSculptSymmetry">反対側からミラーする（非AI）</label><span id="poseSculptSymmetryHint" class="hint"></span><span id="poseExecutionRoute" class="hint" role="status"></span><span id="poseModelHint" class="hint"></span></div><div class="revisionEditor" style="border-top:1px solid #344860;margin-top:10px;padding-top:8px"><label class="hint" for="revisionPrompt">個別修正のプロンプト</label><textarea id="revisionPrompt" rows="3" placeholder="修正する部分・維持する部分などを入力（例：口の開きを保ち、下唇の厚みだけを修正）"></textarea><div class="row compact"><label class="hint" for="revisionSource">修正元／適応するシェイプ</label><select id="revisionSource" style="flex:1;min-width:160px"></select></div><div class="toolbar compact"><button id="reviseShape" class="primary smallbtn">現在のシェイプを修正</button><button id="rebuildShape" class="smallbtn">neutralから作り直し</button><button id="applyRevision" class="ok smallbtn">修正版のシェイプを適応</button><button id="reloadShapeKeys" class="smallbtn" title="現在のシェイプ一覧を再取得します">↻ ブレンドシェイプをリロード</button><button id="clearShapeHistory" class="warn smallbtn" title="本番キーとBasisを残し、この表情の履歴キーを削除します">修正履歴のクリア</button><span id="historyClearSpinner" class="forgeSpinner" hidden aria-label="履歴を削除中"></span><span id="historyClearStatus" class="hint" role="status"></span></div><p class="hint" id="revisionHint">修正・作り直しは別キーを作成します。適応時に選択した修正版を本番名へ変更し、この表情の旧キーを削除します。</p></div></section>
+</div></div></section></div>
+<div class="modelResize" id="modelResize" role="separator" aria-label="上段の下端位置を調整" aria-orientation="horizontal" tabindex="0"><span>⋮⋮　ドラッグで上段の下端を移動　⋮⋮</span></div>
+<section class="panel modelFold" id="modelFold"><div class="sectionHeading">Blenderへのモデリング指示</div><div class="config"><div><label class="hint">変形対象メッシュ　<button id="reloadMeshes" class="smallbtn">再読み込み</button></label><details class="objectFold" open><summary>変形対象のOutliner <span id="modelMeshCount" class="hint"></span></summary><div class="outliner" id="meshTargets"></div></details><div class="row compact"><label>実行先 <select id="executionMode"><option value="loopcut">Loopcut標準Astra経路</option><option value="codex">CODEXからBlenderMCP経路</option></select></label><button id="runModel" class="primary smallbtn">全表情の造形を開始</button><button id="runCheckedModel" class="smallbtn" disabled>チェックした表情の造形開始</button><button id="makePrompt" class="smallbtn">プロンプト出力</button><button id="makeCheckedPrompt" class="smallbtn" disabled>チェックした表情のプロンプト出力</button><label class="hint"><input type="checkbox" id="sculptSymmetry">一括ミラー指定（非AI）</label><label class="hint"><input type="radio" name="sculptDirection" id="sculptLeftToRight" value="LEFT_TO_RIGHT">Left to Right</label><label class="hint"><input type="radio" name="sculptDirection" id="sculptRightToLeft" value="RIGHT_TO_LEFT">Right to Left</label><label class="hint"><input type="checkbox" id="useBlenderSkill">Use Blender Skill</label><span id="modelStartHint" class="hint" role="status"></span></div><div id="sculptBatchStatus" class="row compact"><progress id="sculptBatchBar" max="1" value="0" aria-label="一括造形の進捗" hidden></progress><span id="sculptBatchLabel" class="status" role="status">待機中</span><span id="sculptBatchSpinner" class="forgeSpinner" hidden aria-label="造形処理中"></span></div><div class="jointPanels"><section class="jointPanel"><b>目のジョイントを作成する</b><div class="toolbar compact"><button class="primary smallbtn" id="runRigEyes">ジョイントとスキニングを実行</button><button class="smallbtn" id="promptRigEyes">プロンプトを出力</button></div><span id="rigSpinnerEyes" class="forgeSpinner" hidden aria-label="目のジョイント処理中"></span><p class="hint" id="rigHintEyes" role="status"></p></section><section class="jointPanel"><b>顎のジョイントを作成する</b><div class="toolbar compact"><button class="primary smallbtn" id="runRigJaw">ジョイントとスキニングを実行</button><button class="smallbtn" id="promptRigJaw">プロンプトを出力</button></div><span id="rigSpinnerJaw" class="forgeSpinner" hidden aria-label="顎のジョイント処理中"></span><p class="hint" id="rigHintJaw" role="status"></p></section></div></div><div><label class="hint">モデリング全体の追加プロンプト <button id="resetModelingInstructions" type="button" class="warn smallbtn" title="全表情のウエイトと造形用追加プロンプト・角度メモを規定値へ戻します。画像とシェイプは保持します。">すべての造形指示を初期化</button></label><textarea id="overallMemo" placeholder="全表情に共通する制約や注意点"></textarea></div></div><div class="modelOutput"><label class="hint" for="handoffPrompt">造形プロンプト出力（選択した実行先向け）</label><textarea id="handoffPrompt" rows="5" readonly placeholder="「プロンプト出力」でここに表示します。AIへの送信や造形は行いません。"></textarea><div class="row"><button id="copyHandoff" class="smallbtn">プロンプトをコピー</button><button id="saveHandoff" class="smallbtn">MD保存</button><span id="handoffTargetLabel" class="hint"></span></div></div></section>
+<div class="dockResize" id="dockResize" role="separator" aria-label="ログ・プロンプトパネルの高さ調整" aria-orientation="horizontal" tabindex="0"><span>⋮⋮　ドラッグで下段の高さを調整　⋮⋮</span></div><div class="bottom" id="bottomDock"><section class="panel"><h2>▼ ログ表示（Codex / Blender MCP / Unreal Engine MCP）</h2><div id="systemLog" class="log" aria-live="polite"></div></section><section class="panel"><h2>▼ 個別プロンプト / Codexへの応答</h2><textarea id="directPrompt" class="promptBox" placeholder="Codexからの質問への回答や、追加の指示を入力"></textarea><div class="row compact"><button id="sendPrompt" class="primary smallbtn">プロンプト送信（デモ）</button><button id="copyPrompt" class="smallbtn">コピー</button><button id="savePrompt" class="smallbtn">TXT保存</button></div></section><section class="panel"><h2>Codex利用枠 / 接続状況</h2><div class="connections"><label>5時間枠：未取得</label><div class="progress"><div class="bar" style="width:0"></div></div><label>回復予定：未取得</label><label>全体：未取得</label><label>造形ジョブ：なし</label><span class="hint">実行中ジョブはBackend統合後にブラウザとは独立管理します。</span></div></section></div></div>
+<dialog id="workspaceRecovery" aria-labelledby="workspaceRecoveryTitle" style="max-width:min(540px,90vw);color:inherit;background:#182738;border:1px solid #50647b;border-radius:8px;padding:20px">
+  <h2 id="workspaceRecoveryTitle">作業フォルダを開けません</h2>
+  <p id="workspaceRecoveryPath" style="overflow-wrap:anywhere"></p>
+  <p id="workspaceRecoveryReason"></p>
+  <p id="workspaceRecoveryError" class="hint" role="status"></p>
+  <div class="toolbar">
+    <button id="recoverPickFolder" class="primary" type="button">作業フォルダを選び直す</button>
+    <button id="recoverDefaultFolder" type="button">既定のワークスペースを開く</button>
+    <form method="dialog"><button>閉じる</button></form>
+  </div>
+</dialog>
+<script src="workspace.js"></script></body></html>
