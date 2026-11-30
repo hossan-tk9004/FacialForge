@@ -65,6 +65,7 @@ class Workspace:
             if not isinstance(loaded.get('config'), dict):
                 raise ValueError('workspace の設定形式が不正です。元ファイルを保持して確認してください')
             self.data.update(loaded)
+        self.data['config'].pop('codexPath', None)
         # A generation thread cannot survive a Blender restart. Do not silently retry it.
         for job in self.data['jobs']:
             if job.get('phase') in BUSY:

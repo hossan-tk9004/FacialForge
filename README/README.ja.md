@@ -21,9 +21,31 @@ WindowsのBlender 5.1.1とLoopcut（Blender 5.2.2）で、ZIPからのインス�
 
 Loopcutで造形するときは、Loopcutの接続設定を使います。通常のBlenderから自動造形する場合は、Codexと接続済みのBlenderMCPサーバーが必要です。画像生成や自動造形を実行すると、選択した画像や指示が設定した経路へ送られ、利用枠やクレジットを消費する場合があります。
 
+Codexの実行ファイルは、FacialForgeを開くと自動検出します。FacialForgeを開いたままCodexをインストールした場合は、**Setting / 撮影・入力** の **再検出** を押してください。
+
+## 参照セットの形式
+
+元の表情参照セットと、対象キャラクターのNeutral撮影画像は別のフォルダに置きます。参照セット直下に `manifest.json` を作り、`Neutral` と生成したい表情を登録します。以下は `jawOpen` だけを生成する場合の例です。
+
+```json
+{
+  "angle_order": ["front", "left_45", "right_45", "left_90", "right_90"],
+  "poses": [
+    {"pose_id": "Neutral", "record": "poses/Neutral/pose.json"},
+    {"pose_id": "jawOpen", "record": "poses/jawOpen/pose.json"}
+  ]
+}
+```
+
+各 `pose.json` に、表情係数の `arkit_coefficients` と、5方向分の `images` を記載します。Neutralの表情係数は `{}` にします。画像ごとに `angle`、`path`、PNGファイルのSHA-256ハッシュを小文字で記載した `sha256` を指定します。たとえば `jawOpen` の正面なら `{"angle":"front","path":"poses/jawOpen/front.png","sha256":"<front.pngのハッシュ>"}` です。同じ形式で残り4方向を追加します。
+
+`record` と画像の `path` は、どちらも `manifest.json` のあるフォルダからの相対パスです。GUIの参照プレビューにも表示するため、PNGは `poses/<pose_id>/<angle>.png` に配置します。左右は撮影対象本人から見た方向です。セットを用意したら **Setting / 撮影・入力** で `manifest.json` を指定します。
+
 ## 既存の作業フォルダ
 
 旧アドオン `loopcut_image_probe` から更新する場合は、旧版を無効化してからFacialForgeを有効にします。既存の作業フォルダを指定すると、設定・画像・中断ジョブを読み込めます。造形を再開するには、対応する作業用 `.blend` も保持してください。
+
+参照セットの `manifest.json` が見つからない場合も、採用画像の選択、承認、メモ、ウエイトを保持します。元のフォルダに表情記録とPNGが揃っていれば、**参照セットの索引を復元**を使えます。元のファイルが揃わない場合は、設定から参照セットを指定し直してください。
 
 ## プレビューと自動保存
 

@@ -43,6 +43,7 @@ class Runtime:
         self.window = context.window
         self.scene = context.scene.name
         p = context.window_manager.loopcut_image_probe
+        self.codex_path = core.locate_codex()
         self.use_project_memory = not bpy.app.background if restore_last_project is None else restore_last_project
         remembered = project_memory.load() if self.use_project_memory else ''
         explicit_root = p.output_root if not self.use_project_memory else ''
@@ -59,7 +60,7 @@ class Runtime:
             root = project/'outputs' if project else Path.home()/'Documents'/'FacialForge'/'default-workspace'/'outputs'
         initial=dict(
             datasetPath=p.reference_root, neutralPath=p.target_neutral_dir,
-            codexPath=p.codex_binary or core.locate_codex(), characterName='Character_01',
+            characterName='Character_01',
             outputRoot=str(root), workFolder=str(project) if project else '', autoResumeAfterCredits=False, executionMode='loopcut' if loopcut_available() else 'codex', modelMode=p.model_mode, manualModel=p.manual_model or 'gpt-6.2-sol',
             manualEffort=p.manual_effort, symmetry=p.symmetry_enabled, generationNote=p.note,
             overallMemo=p.deform_instructions.as_string() if p.deform_instructions else '',
@@ -74,7 +75,7 @@ class Runtime:
             sculptJob=p.native_sculpt_job,rigJob=p.rig_job,previewFraming=None)
         if not explicit_root:
             dataset = project/'ARKit-FacialReferenceSet' if project else None
-            initial.update(datasetPath=str(dataset) if dataset else '',
+            initial.update(datasetPath=str(dataset) if dataset and (dataset/'manifest.json').is_file() else '',
                 neutralPath='',captureReport='',baseline='',baselineSha='',sculptJob='',rigJob='',activeOperation='sculpt',
                 captureTargets=[],meshTargets=[],capturePrimary='',deformPrimary='',overallMemo='',generationNote='')
         self.transport = web_state.Transport(Path(__file__).with_name('web'))
@@ -172,26 +173,93 @@ class Runtime:
         if context.scene.name != self.scene:
             raise ValueError('シーンが変わりました。一覧を再読み込みして対象を確認してください')
 
-    def load_dataset(self):
+    def dataset_manifest(self):
         value=self.config.get('datasetPath','')
-        path=Path(value) if value else None
-        manifest_path=path if path and path.name=='manifest.json' else path/'manifest.json' if path else None
-        if manifest_path is None or not manifest_path.is_file():
-            self.config['datasetPath']=''
-            self.store.data.update(poses=[],reviews={},approvals={},profiles={},selected='Neutral')
-            for key in ('generationProgress','mirrorResult','sculptPreflight','sculptBatchPreflight'):self.store.data.pop(key,None)
+        if not value:
+            return None
+        path=Path(value)
+        return path if path.name=='manifest.json' else path/'manifest.json'
+
+    def dataset_warning(self):
+        manifest=self.dataset_manifest()
+        if manifest is None and not self.store.data['poses']:
+            return ''
+        try:
+            if manifest and manifest.is_file():
+                return ''
+        except OSError:
+            pass
+        return '参照セットの manifest.json を開けません。保存済みの表情・承認・造形設定を保持しています。「Setting / 撮影・入力」で参照セットを指定し直してください。'
+
+    def dataset_recovery_target(self):
+        if self.store.read_only or not self.store.data['poses']:
+            return None
+        manifest=self.dataset_manifest()
+        if manifest is None and self.config.get('workFolder'):
+            manifest=Path(self.config['workFolder'])/'ARKit-FacialReferenceSet'/'manifest.json'
+        try:
+            if manifest and manifest.parent.is_dir() and not manifest.exists():
+                return manifest
+        except OSError:
+            pass
+        return None
+
+    def restore_dataset_index(self):
+        self.idle()
+        manifest=self.dataset_recovery_target()
+        if manifest is None:
+            raise ValueError('復元できる参照セットがありません。参照セットを指定し直してください')
+        root=manifest.parent.resolve()
+        pose_ids=['Neutral', *self.store.data['poses']]
+        if len(set(pose_ids))!=len(pose_ids) or any(not re.fullmatch(r'[A-Za-z][A-Za-z0-9_]{0,79}',pose) for pose in pose_ids):
+            raise ValueError('保存済みの表情IDが不正です')
+        poses=[]
+        for pose in pose_ids:
+            record_path=(root/'poses'/pose/'pose.json').resolve()
+            if not record_path.is_relative_to(root):
+                raise ValueError('参照セット外の表情記録は使えません: '+pose)
+            try:
+                record=json.loads(record_path.read_text(encoding='utf-8'))
+                images=record['images']
+                if (record.get('pose_id',pose)!=pose or not isinstance(record['arkit_coefficients'],dict)
+                        or len(images)!=len(web_state.ANGLES)
+                        or {image['angle'] for image in images}!=set(web_state.ANGLES)):
+                    raise ValueError('表情記録に必要な係数または5方向の記録が揃っていません')
+                for image in images:
+                    path=(root/image['path']).resolve()
+                    if not path.is_relative_to(root) or path.suffix.lower()!='.png':
+                        raise ValueError('参照セット内のPNGを指定してください: '+image['angle'])
+                    if not path.is_file() or weights_core.sha(path)!=image['sha256']:
+                        raise ValueError('画像が見つからないか、記録と一致しません: '+image['angle'])
+            except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
+                raise ValueError(pose+' の参照データを確認できません: '+str(exc)) from exc
+            poses.append(dict(pose_id=pose, record=record_path.relative_to(root).as_posix()))
+        index=json.dumps(dict(angle_order=list(web_state.ANGLES), poses=poses), ensure_ascii=False, indent=2)
+        manifest=root/manifest.name
+        stream=manifest.open('x', encoding='utf-8')
+        try:
+            with stream:
+                stream.write(index+'\n')
+        except OSError:
+            manifest.unlink(missing_ok=True)
+            raise
+        self.config['datasetPath']=str(root)
+        self.store.log('元の参照データから manifest.json を復元しました')
+
+    def load_dataset(self):
+        manifest_path=self.dataset_manifest()
+        if manifest_path is None:
             return
-        if path.name == 'manifest.json':
-            path = path.parent
-        manifest = json.loads((path/'manifest.json').read_text(encoding='utf-8'))
+        try:
+            manifest = json.loads(manifest_path.read_text(encoding='utf-8'))
+        except (FileNotFoundError, NotADirectoryError):
+            return
         if set(manifest['angle_order']) != set(web_state.ANGLES):
             raise ValueError('5方向のデータセットが必要です')
         poses = [p['pose_id'] for p in manifest['poses'] if p['pose_id'] != 'Neutral']
         if len(set(poses))!=len(poses) or any(not re.fullmatch(r'[A-Za-z][A-Za-z0-9_]{0,79}',pose) for pose in poses):
             raise ValueError('重複または不正な表情IDがあります')
-        if len(set(poses))!=len(poses) or any(not re.fullmatch(r'[A-Za-z][A-Za-z0-9_]{0,79}',pose) for pose in poses):
-            raise ValueError('重複または不正な表情IDがあります')
-        self.config['datasetPath'] = str(path.resolve())
+        self.config['datasetPath'] = str(manifest_path.parent.resolve())
         self.store.data['poses'] = poses
         if self.store.data['selected'] not in ['Neutral'] + poses:
             self.store.data['selected'] = 'Neutral'
@@ -199,6 +267,8 @@ class Runtime:
 
     def import_history(self):
         """No generation: import saved versions bound to the current Neutral folder only."""
+        if not self.config.get('datasetPath') or self.dataset_warning():
+            return
         root = self.store.root
         neutral = Path(self.config.get('neutralPath') or '.').resolve()
         for path, report in core.saved_image_reports(root):
@@ -298,21 +368,18 @@ class Runtime:
             if not self.store.read_only:
                 self.remember_project();return
         dataset = folder/'ARKit-FacialReferenceSet'
-        if (dataset/'manifest.json').is_file():
-            manifest = json.loads((dataset/'manifest.json').read_text(encoding='utf-8'))
-            if set(manifest['angle_order']) != set(web_state.ANGLES):
-                raise ValueError('作業フォルダの表情集は5方向に対応していません')
         folder.mkdir(parents=True, exist_ok=True)
         initial = copy.deepcopy(self.config)
         # A new project starts with settings, not another project's approvals or captures.
-        initial.update(workFolder=str(folder), outputRoot=str(root), datasetPath=str(dataset) if dataset.is_dir() else '',
+        initial.update(workFolder=str(folder), outputRoot=str(root), datasetPath=str(dataset) if (dataset/'manifest.json').is_file() else '',
                        neutralPath='',captureReport='',previewFraming=None,sculptJob='',rigJob='',activeOperation='sculpt',baseline='',baselineSha='',
                        overallMemo='',generationNote='',captureTargets=[],meshTargets=[],capturePrimary='',deformPrimary='',
                        sculptSymmetry=False,sculptSymmetryPairs={},sculptMirrorPoses={},autoResumeAfterCredits=False)
         candidate = web_state.Workspace(root, initial)
         candidate.data['config']={**initial,**candidate.data['config']}
         candidate.data['config'].update(workFolder=str(folder),outputRoot=str(root))
-        if dataset.is_dir():candidate.data['config']['datasetPath']=str(dataset)
+        if not candidate.data['config'].get('datasetPath'):
+            candidate.data['config']['datasetPath']=initial['datasetPath']
         front_preview.close(self)
         previous = self.store
         self.store = candidate
@@ -465,7 +532,8 @@ end try'''
         p, c = addon().settings(), self.config
         core.modeling_route = c['executionMode']
         p.output_root = str(self.store.root)
-        for prop, key in [('codex_binary','codexPath'), ('reference_root','datasetPath'),
+        p.codex_binary = self.codex_path
+        for prop, key in [('reference_root','datasetPath'),
                           ('target_neutral_dir','neutralPath'), ('model_mode','modelMode'),
                           ('manual_model','manualModel'), ('manual_effort','manualEffort'),
                           ('capture_primary','capturePrimary'), ('deform_primary','deformPrimary'),
@@ -531,7 +599,7 @@ end try'''
             if key in patch:
                 if type(patch[key]) is not bool:raise ValueError(key+' はON/OFFで指定してください')
                 c[key]=patch[key]
-        strings = ['datasetPath','neutralPath','codexPath','characterName','generationNote','overallMemo',
+        strings = ['datasetPath','neutralPath','characterName','generationNote','overallMemo',
                    'capturePrimary','deformPrimary','captureForward','modelMode','manualModel','manualEffort','executionMode']
         if 'executionMode' in patch:
             if patch['executionMode'] not in ('loopcut','codex'):
@@ -543,8 +611,6 @@ end try'''
                 if not isinstance(patch[key], str) or len(patch[key]) > 100_000:
                     raise ValueError('入力値が不正: ' + key)
                 c[key] = patch[key]
-                if key == 'codexPath':
-                    self.usage_due = True
         for key in ['captureTargets','meshTargets']:
             if key in patch:
                 if not isinstance(patch[key], list) or any(not isinstance(x,str) for x in patch[key]):
@@ -632,7 +698,7 @@ end try'''
         if worker and worker.is_alive():
             return
         p = addon().settings()
-        p.codex_binary = self.config['codexPath']
+        p.codex_binary = self.codex_path
         p.output_root = str(self.store.root)
         # Keep the last successful values visible while a metadata read is pending.
         usage_status.refresh(p,route=self.config['executionMode'])
@@ -640,7 +706,7 @@ end try'''
 
     def refresh_model_catalogs(self):
         """Fetch account metadata off the Blender thread, without starting an AI turn."""
-        binary = self.config.get('codexPath', '')
+        binary = self.codex_path
         keys = {'codex': binary, 'loopcut': 'plan' if self.config['executionMode']=='loopcut' else ''}
         core.modeling_route = self.config['executionMode']
         while not self.catalog_updates.empty():
@@ -683,6 +749,10 @@ end try'''
 
     def generation(self, command):
         self.idle()
+        manifest=self.dataset_manifest()
+        if manifest is None or self.dataset_warning():
+            raise ValueError('参照セットの manifest.json を指定してください')
+        dataset=manifest.parent
         poses = command['poses'] if 'poses' in command else [command.get('pose', self.store.data['selected'])]
         batches = None
         if 'batch_ids' in command or command.get('all_batches') is True:
@@ -704,7 +774,7 @@ end try'''
                 mirror_missing_only=command['action']=='generate',
                 model=core.choose_model(self.config['modelMode'],'REFERENCE_IMAGE',self.config['manualModel'],self.config['manualEffort']))
             if self.config.get('tileGeneration',True) and len(angles)>1:
-                sources={a:core.reference_request(self.config['datasetPath'],self.config['neutralPath'],pose,a,
+                sources={a:core.reference_request(dataset,self.config['neutralPath'],pose,a,
                                                  self.config['generationNote'])[0] for a in web_state.ANGLES}
                 candidates.append(dict(common,kind='tile',angle='tile',angles=wanted,sources=sources,
                     note=self.config['generationNote'],feedback=profile['feedback'] if command['action']=='regenerate' else '',
@@ -714,11 +784,13 @@ end try'''
                     regeneration=None
                     if command['action']=='regenerate':
                         feedback='\n'.join(x for x in [profile['feedback'],profile['views'][angle]['feedback']] if x.strip())
-                        refs,prompt,regeneration=core.current_regeneration_request(self.config['datasetPath'],
+                        refs,prompt,regeneration=core.current_regeneration_request(dataset,
                             self.config['neutralPath'],pose,angle,feedback,self.config['generationNote'],self.store.selected(pose,angle))
                     else:
-                        refs,prompt=core.reference_request(self.config['datasetPath'],self.config['neutralPath'],pose,angle,self.config['generationNote'])
+                        refs,prompt=core.reference_request(dataset,self.config['neutralPath'],pose,angle,self.config['generationNote'])
                     candidates.append(dict(common,kind='single',angle=angle,angles=[angle],references=refs,prompt=prompt,regeneration=regeneration))
+        if candidates and not Path(self.codex_path).is_file():
+            raise ValueError('Codexを自動検出できません。インストール後に再検出してください')
         mirrored = 0
         if command['action']=='generate' and command.get('all_batches') is True and self.config['symmetry']:
             for left in self.store.data['poses']:
@@ -860,7 +932,7 @@ end try'''
                     self.tile_inputs = tempfile.TemporaryDirectory(dir=parent)
                     item['references'],item['prompt']=self.prepare_tile(item, Path(self.tile_inputs.name))
                     item['regeneration']=None
-                probe = core.Probe(self.config['codexPath'],self.store.root/'web-generation'/item['pose']/'_jobs',model,
+                probe = core.Probe(self.codex_path,self.store.root/'web-generation'/item['pose']/'_jobs',model,
                     item['prompt'],effort=effort,references=item['references'],regeneration=item['regeneration'],
                     context=dict(pose_id=item['pose'],angle=item['angle'],stage='REFERENCE_IMAGE',
                                  target_capture_report=item['capture_report'], neutral_dir=item['neutral_dir']))
@@ -916,7 +988,7 @@ end try'''
         if mode=='loopcut':
             if not loopcut_available():raise ValueError('Loopcut標準Astra経路はこの環境では利用できません')
         elif mode=='codex':
-            if not Path(self.config['codexPath']).is_file():raise ValueError('Codex実行ファイルを指定してください')
+            if not Path(self.codex_path).is_file():raise ValueError('Codexを自動検出できません。インストール後に再検出してください')
             codex_sculpt.server_name()
         else:raise ValueError('未知の造形実行先です')
 
@@ -1362,7 +1434,7 @@ end try'''
         expected=fresh['history']
         native=loopcut_available()
         if not native:
-            if not Path(self.config['codexPath']).is_file():raise ValueError('Codex実行ファイルを指定してください')
+            if not Path(self.codex_path).is_file():raise ValueError('Codexを自動検出できません。インストール後に再検出してください')
             codex_sculpt.server_name()
         token=uuid4().hex
         folder=self.store.root/'shape-history-clear'/pose/token
@@ -1385,7 +1457,7 @@ end try'''
             self.finish_history_clear(job,error)
         else:
             try:
-                worker=history_transport.McpCleanup(self.config['codexPath'],folder,payload,manifest)
+                worker=history_transport.McpCleanup(self.codex_path,folder,payload,manifest)
                 job['worker']=worker;self.history_clear_job=job
                 worker.thread.start()
             except Exception as exc:
@@ -1437,7 +1509,7 @@ end try'''
         self.idle();self.scene_check(context);profile=self.store.profile(pose)
         native=loopcut_available()
         if not native:
-            if not Path(self.config['codexPath']).is_file():raise ValueError('Codex実行ファイルを指定してください')
+            if not Path(self.codex_path).is_file():raise ValueError('Codexを自動検出できません。インストール後に再検出してください')
             codex_sculpt.server_name()
         token=uuid4().hex;folder=self.store.root/'shape-history-reload'/pose/token;folder.mkdir(parents=True)
         job=dict(operation='reload',pose=pose,folder=folder,token=token,scene=context.scene.name,route='Loopcut' if native else 'BlenderMCP',
@@ -1450,7 +1522,7 @@ end try'''
             if native:
                 history_transport.native(payload,manifest)
             else:
-                worker=history_transport.McpCleanup(self.config['codexPath'],folder,payload,manifest)
+                worker=history_transport.McpCleanup(self.codex_path,folder,payload,manifest)
                 job['worker']=worker;self.history_clear_job=job;worker.thread.start()
                 self.store.dirty=True
                 return
@@ -1778,8 +1850,13 @@ end try'''
             self.idle()
             self.refresh_meshes(context)
             self.load_dataset()
+            warning = self.dataset_warning()
+            if warning:
+                raise ValueError(warning)
             self.import_history()
             self.store.log('このLoopcutの対象一覧と保存済み画像を再読み込み')
+        elif action == 'restore_dataset_index':
+            self.restore_dataset_index()
         elif action == 'neutral_import':
             self.idle()
             for a in web_state.ANGLES:
@@ -2075,7 +2152,7 @@ end try'''
             self.usage_due = True
         elif action == 'auto_codex':
             self.idle()
-            self.config['codexPath']=core.locate_codex()
+            self.codex_path=core.locate_codex()
             self.usage_due=True
         elif action == 'send':
             # Steering is restricted to the Forge-owned active job, never another chat.
@@ -2099,7 +2176,9 @@ end try'''
             preview=self.store.data.get('expressionPreview') or {}
             if preview.get('pose')!=pose or preview.get('key')!=chosen or self.expression_preview.scene!=context.scene.name:
                 self.store.data['expressionPreview']=self.expression_preview.apply(context,self.store.data)
-        self.store.sync_mirror_approvals()
+        dataset_warning = self.dataset_warning()
+        if not dataset_warning:
+            self.store.sync_mirror_approvals()
         data=self.store.public()
         data['modelCatalogs'] = core.model_catalogs
         data['modelCatalogStatus'] = self.catalog_status
@@ -2147,9 +2226,14 @@ end try'''
         data['mouthClose']=shape_revisions.mouth_close_status(context.scene,c['meshTargets']) if pose=='mouthClose' else None
         preferred=self.store.profile(pose).get('revisionSource','') if pose!='Neutral' else ''
         data['revisionSelection']=shape_revisions.selection(context.scene,pose,c['meshTargets'],preferred) if pose!='Neutral' else ''
-        data['referenceImages']={a:self.store.asset(Path(c['datasetPath'])/'poses'/pose/(a+'.png')) for a in web_state.ANGLES}
+        data['datasetWarning']=dataset_warning
+        data['canRestoreDatasetIndex']=bool(dataset_warning and self.dataset_recovery_target())
+        dataset=self.dataset_manifest()
+        data['referenceImages']=({a:self.store.asset(dataset.parent/'poses'/pose/(a+'.png')) for a in web_state.ANGLES}
+                                 if dataset and not dataset_warning else {})
+        data['codexPath']=self.codex_path
         data['folderPicking']=self.folder_picker is not None
-        data['connection']=dict(loopcut=bool(loopcut_available()),codex=bool(c['codexPath'] and Path(c['codexPath']).is_file()),ue=False)
+        data['connection']=dict(loopcut=bool(loopcut_available()),codex=Path(self.codex_path).is_file(),ue=False)
         try:
             data['usage']=json.loads(p.usage_snapshot) if p.usage_snapshot else {}
         except ValueError:

@@ -338,7 +338,7 @@ function renderDetail(){
       const row=profile.views[a], version=row.versions.find(v=>v.id===row.selected);
       const opposite=OPPOSITE[a], sourceRow=opposite?profile.views[opposite]:null;
       const sourceVersion=sourceRow?.versions.find(v=>v.id===sourceRow.selected);
-      return `<div class="angle ${esc(row.status)}" data-review-angle="${a}"><div class="angleHead"><b>${LABELS[i]}</b><span data-review-status>${row.status==='approved'?(row.approval_inheritance?'✓ 連動承認':'✓ 承認'):row.status==='feedback'?'要修正':'未承認'}</span></div><div class="referenceThumb">${photo(state.referenceImages?.[a],"MetaHuman "+LABELS[i])}<span>MetaHuman<br>クリックで拡大</span></div>${reviewPhoto(version?.url,a)}<select class="version" data-version="${a}"><option value="">画像の履歴</option>${row.versions.map((v,n)=>`<option value="${esc(v.id)}" ${v.id===row.selected?'selected':''}>版 ${n+1}${v.operation==='opposite_angle_flip'?'（反対側から反転）':v.mirrored?'（反転）':''} / ${esc(v.created||'')}</option>`).join('')}</select><textarea data-feedback="${a}" placeholder="角度別Feedback">${esc(row.feedback)}</textarea><div class="twobuttons"><button data-regen="${a}" class="warn">個別再生成</button>${opposite?`<button data-flip-angle="${a}" title="同じ表情の${LABELS[ANGLES.indexOf(opposite)]}画像を左右反転して、このアングルの新しい版として採用します" ${state.busy||!sourceVersion?.url?'disabled':''}>反対側から反転</button>`:`<button data-approve="${a}" class="ok">承認</button>`}</div>${opposite?`<div class="twobuttons"><button data-approve="${a}" class="ok">承認</button></div>`:''}</div>`;
+      return `<div class="angle ${esc(row.status)}" data-review-angle="${a}"><div class="angleHead"><b>${LABELS[i]}</b><span data-review-status>${row.status==='approved'?(row.approval_inheritance?'✓ 連動承認':'✓ 承認'):row.status==='feedback'?'要修正':'未承認'}</span></div><div class="referenceThumb">${state.referenceImages?.[a]?photo(state.referenceImages[a],"MetaHuman "+LABELS[i])+'<span>MetaHuman<br>クリックで拡大</span>':''}</div>${reviewPhoto(version?.url,a)}<select class="version" data-version="${a}"><option value="">画像の履歴</option>${row.versions.map((v,n)=>`<option value="${esc(v.id)}" ${v.id===row.selected?'selected':''}>版 ${n+1}${v.operation==='opposite_angle_flip'?'（反対側から反転）':v.mirrored?'（反転）':''} / ${esc(v.created||'')}</option>`).join('')}</select><textarea data-feedback="${a}" placeholder="角度別Feedback">${esc(row.feedback)}</textarea><div class="twobuttons"><button data-regen="${a}" class="warn">個別再生成</button>${opposite?`<button data-flip-angle="${a}" title="同じ表情の${LABELS[ANGLES.indexOf(opposite)]}画像を左右反転して、このアングルの新しい版として採用します" ${state.busy||!sourceVersion?.url?'disabled':''}>反対側から反転</button>`:`<button data-approve="${a}" class="ok">承認</button>`}</div>${opposite?`<div class="twobuttons"><button data-approve="${a}" class="ok">承認</button></div>`:''}</div>`;
     }).join('');
     $('weightAngles').innerHTML=ANGLES.map((a,i)=>{
       const row=profile.views[a];return `<div class="angle"><b>${LABELS[i]}</b><div class="weightline"><span>ウエイト</span><input type="range" min="0" max="100" data-weight="${a}:weight" value="${row.priority}"><input type="number" min="0" max="100" data-weight="${a}:weight" value="${row.priority}"></div><textarea data-memo="${a}" placeholder="角度別造形メモ">${esc(row.memo)}</textarea></div>`;
@@ -393,6 +393,11 @@ function renderStatus(){
   $('pickWorkFolder').disabled=state.busy||state.folderPicking;
   $('workFolderHint').textContent=workFolderDraft!==null?'作業フォルダ未反映：'+workFolderDraft+' ／ フォーカスを外すかEnterで読み込み':state.folderPicking?'フォルダ選択中…':state.projectStatus?.status==='missing'?'作業フォルダ未選択':'保存先：'+state.config.outputRoot;
   if(workFolderDraft===null&&state.projectStatus)$('workFolderHint').textContent+=' ／ '+state.projectStatus.message;
+  $('datasetWarning').hidden=!state.datasetWarning;
+  if($('datasetWarning').textContent!==(state.datasetWarning||''))$('datasetWarning').textContent=state.datasetWarning||'';
+  $('restoreDatasetIndex').hidden=!state.canRestoreDatasetIndex;
+  $('restoreDatasetIndex').disabled=busy;
+  $('codexPath').value=state.codexPath||'';
   $('generationLabel').textContent=progress?`${phaseLabels[progress.status]||progress.status} · 保存 ${progress.completed}/${progress.total}枚${!mirrorProgress&&progress.requests!=null?' · AI '+(progress.requests_completed||0)+'/'+progress.requests+'回':''}${progress.current?' · '+progress.current.pose+' / '+(progress.current.angle==='tile'?'5方向タイル':LABELS[ANGLES.indexOf(progress.current.angle)]):''}${progress.status==='running'?' · '+(stageLabels[progress.stage]||progress.stage||'処理中'):''}${progress.failed?' · 失敗 '+progress.failed+'枚':''}${progress.cancelled?' · 未完了 '+progress.cancelled+'枚':''}`:'画像生成：待機';
   if(progress?.mirrored_completed)$('generationLabel').textContent+=' · 反転作成 '+progress.mirrored_completed+'枚';
   const total=state.poses.length*5;const count=Object.values(state.reviews).reduce((n,p)=>n+ANGLES.filter(a=>p.views[a].status==='approved').length,0);
@@ -612,7 +617,7 @@ function applySnapshot(next){
   selected=state.selected;
   renderShapeOptions();renderStatus();renderList();updateReviewCards();renderMeshes();
   if(editing||Object.keys(draft).length||profileDraft)return;
-  for(const key of ['workFolder','datasetPath','neutralPath','codexPath','characterName','generationNote','overallMemo','modelMode','manualModel','manualEffort','captureForward','executionMode'])$(key).value=key==='workFolder'?(workFolderDraft??(state.projectStatus?.status==='missing'?'':state.config.workFolder||'')):state.config[key]??'';
+  for(const key of ['workFolder','datasetPath','neutralPath','characterName','generationNote','overallMemo','modelMode','manualModel','manualEffort','captureForward','executionMode'])$(key).value=key==='workFolder'?(workFolderDraft??(state.projectStatus?.status==='missing'?'':state.config.workFolder||'')):state.config[key]??'';
   $('symmetryMode').checked=!!state.config.symmetry;
   $('tileGeneration').checked=state.config.tileGeneration!==false;
   $('neutralResolution').value=state.config.neutralResolution;
@@ -672,7 +677,6 @@ $('manualModel').addEventListener('change',()=>{
   }
 });
 $('executionMode').addEventListener('change',renderStatus);
-$('codexPath').oninput=()=>configEdit('codexPath',$('codexPath').value);
 $('useBlenderSkill').onchange=()=>configEdit('useBlenderSkill',$('useBlenderSkill').checked);
 $('previewExpression').onchange=()=>configEdit('previewExpression',$('previewExpression').checked);
 $('generationNote').oninput=()=>configEdit('generationNote',$('generationNote').value);
@@ -704,6 +708,7 @@ async function reloadMeshes(){
 }
 for(const id of ['reloadMeshes','reloadCaptureMeshes'])$(id).onclick=reloadMeshes;
 $('loadDataset').onclick=()=>act('reload');
+$('restoreDatasetIndex').onclick=()=>act('restore_dataset_index');
 $('loadNeutral').onclick=()=>act('neutral_import');
 $('neutralCaptureDetail').onclick=()=>act('capture');
 $('neutralPreview').onclick=()=>act('preview');

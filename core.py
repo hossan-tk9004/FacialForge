@@ -9,6 +9,7 @@ import queue
 import re
 import shutil
 import subprocess
+import sys
 import threading
 import time
 import tomllib
@@ -216,11 +217,23 @@ def write_json(path, value):
 
 
 def locate_codex():
-    found = shutil.which("codex")
-    if found and Path(found).suffix.lower() == ".exe":
-        return found
-    base = Path(os.environ.get("LOCALAPPDATA", "")) / "OpenAI/Codex/bin"
-    binaries = sorted(base.glob("*/codex.exe"), key=lambda p: p.stat().st_mtime, reverse=True)
+    windows = sys.platform == "win32"
+    name = "codex.exe" if windows else "codex"
+    directories = [Path(entry.strip('"')) for entry in os.get_exec_path()]
+    if sys.platform == "darwin":
+        directories += [Path("/opt/homebrew/bin"), Path("/usr/local/bin"), Path.home() / ".local/bin"]
+    # Search absolute paths explicitly. Windows executable search can otherwise include CWD.
+    for directory in directories:
+        if directory.is_absolute():
+            found = shutil.which(str(directory / name))
+            if found:
+                return found
+    local_app_data = os.environ.get("LOCALAPPDATA", "")
+    if not windows or not Path(local_app_data).is_absolute():
+        return ""
+    base = Path(local_app_data) / "OpenAI/Codex/bin"
+    binaries = sorted((p for p in base.glob("*/codex.exe") if p.is_file()),
+                      key=lambda p: p.stat().st_mtime, reverse=True)
     return str(binaries[0]) if binaries else ""
 
 

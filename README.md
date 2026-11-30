@@ -21,9 +21,31 @@ ZIP installation and add-on reload were tested on Windows with Blender 5.1.1 and
 
 Loopcut sculpting uses its configured connection. Automated sculpting from standard Blender uses Codex with a connected BlenderMCP server. Generation and automated sculpting send selected images and instructions through the configured route and may consume account usage or credits.
 
+FacialForge detects the local Codex executable when the workspace opens. If you install Codex while the workspace is open, use **再検出** (Detect again) in **Setting / 撮影・入力**.
+
+## Reference set format
+
+Keep the source reference set in a separate folder from your target character's Neutral captures. Put `manifest.json` at the root of the reference set. It lists one `Neutral` pose and each expression you want to generate. Here is a manifest with one expression.
+
+```json
+{
+  "angle_order": ["front", "left_45", "right_45", "left_90", "right_90"],
+  "poses": [
+    {"pose_id": "Neutral", "record": "poses/Neutral/pose.json"},
+    {"pose_id": "jawOpen", "record": "poses/jawOpen/pose.json"}
+  ]
+}
+```
+
+Each `pose.json` contains an `arkit_coefficients` object and an `images` array with one entry for each of the five angles. Use `{}` for the Neutral coefficients. Each image entry contains `angle`, `path`, and the lowercase `sha256` hash of the PNG file. For example, the front entry for `jawOpen` is `{"angle":"front","path":"poses/jawOpen/front.png","sha256":"<hash of front.png>"}`. Add the other four entries to complete that record.
+
+Resolve both `record` and image `path` from the directory containing `manifest.json`. Place the PNGs at `poses/<pose_id>/<angle>.png` so they also appear in the GUI preview. Left and right refer to the subject's own left and right. After preparing the set, select its `manifest.json` in **Setting / 撮影・入力**.
+
 ## Existing workspaces
 
 When upgrading from the old `loopcut_image_probe` add-on, disable it before enabling FacialForge. Select your existing workspace to load its settings, images, and interrupted jobs. Keep the associated working `.blend` available when resuming sculpting.
+
+If the reference set's `manifest.json` is missing, FacialForge keeps your saved image selections, approvals, notes, and weights. If the original reference folder still contains the pose records and PNGs, use **参照セットの索引を復元** (Restore reference set index). If those files are unavailable, select a reference set in Settings to resume expression image generation.
 
 ## Preview and autosave
 

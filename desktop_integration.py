@@ -1,8 +1,9 @@
-"""Windows foreground activation for user-requested Explorer/dialog windows."""
+"""Open workspace folders and bring Windows dialogs to the foreground."""
 import ctypes
 from ctypes import wintypes
 import os
 import subprocess
+import sys
 import threading
 import time
 
@@ -84,5 +85,10 @@ exit 1'''
 
 
 def open_folder(path,focus=True):
-    os.startfile(path)
-    if focus and os.name=='nt':threading.Thread(target=_focus_explorer,args=(path,),daemon=True).start()
+    if sys.platform == 'darwin':
+        subprocess.run(['/usr/bin/open', path], check=True, timeout=5)
+    elif os.name == 'nt':
+        os.startfile(path)
+        if focus:threading.Thread(target=_focus_explorer,args=(path,),daemon=True).start()
+    else:
+        raise ValueError('この環境ではファイル管理アプリで作業フォルダを開いてください')
