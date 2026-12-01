@@ -116,14 +116,28 @@ def complete(scene,folder,ready):
     save(scene,rows)
 
 
-def inventory(scene,pose,targets):
+def owned_by(row,root):
+    if root is None:
+        return True
+    job=Path(row.get('job') or '.')
+    return '..' not in job.parts and job.is_relative_to(root)
+
+
+def foreign_keys(rows,root):
+    return {(name,row['key']) for row in rows if not owned_by(row,root) for name in row['objects']}
+
+
+def inventory(scene,pose,targets,root=None):
     result=[]
-    rows=[r for r in records(scene) if r['pose']==pose]
+    registry=records(scene)
+    protected=foreign_keys(registry,root)
+    rows=[r for r in registry if r['pose']==pose and owned_by(r,root)]
     names=list(dict.fromkeys([pose]+[r['key'] for r in rows]))
     for name in names:
         owners=[r for r in rows if r['key']==name]
         present=[]
         for target in targets:
+            if (target,name) in protected:continue
             obj=scene.objects.get(target)
             if obj and obj.type=='MESH' and obj.data.shape_keys and name in obj.data.shape_keys.key_blocks:
                 if name==pose or any(target in r['objects'] for r in owners):present.append(target)
@@ -143,18 +157,22 @@ def inventory(scene,pose,targets):
     return result
 
 
-def selection(scene,pose,targets,preferred=''):
-    options=inventory(scene,pose,targets)
+def selection(scene,pose,targets,preferred='',root=None):
+    return select_option(inventory(scene,pose,targets,root),pose,preferred)
+
+
+def select_option(options,pose,preferred):
     if any(row['key']==preferred for row in options):return preferred
     if any(row['key']==pose for row in options):return pose
     return options[-1]['key'] if options else ''
 
 
-def refresh(scene,pose,targets,preferred=''):
+def refresh(scene,pose,targets,preferred='',root=None):
     """Read actual RNA every time, retaining provenance for keys restored by Undo."""
-    options=inventory(scene,pose,targets)
-    return dict(options=options,selection=selection(scene,pose,targets,preferred),history=history_plan(scene,pose),
-                history_count=sum(len(keys) for keys in history_plan(scene,pose).values()))
+    options=inventory(scene,pose,targets,root)
+    history=history_plan(scene,pose,root)
+    return dict(options=options,selection=select_option(options,pose,preferred),history=history,
+                history_count=sum(len(keys) for keys in history.values()))
 
 
 MOUTH_SOURCES=('jawOpen','jawOpen_mouthClose')
@@ -269,7 +287,7 @@ def describe(obj,key):
 def request(context,p,pose,mode,source,prompt):
     if mode not in ('edit','rebuild'):raise ValueError('未知の修正モードです')
     targets=[r.name for r in p.deform_objects if r.include]
-    options=inventory(context.scene,pose,targets)
+    options=inventory(context.scene,pose,targets,p.output_root or None)
     selected=next((r for r in options if r['key']==source),None)
     if not selected or p.deform_primary not in selected['objects']:
         raise ValueError('主変形メッシュに存在する修正元シェイプを選択してください')
@@ -343,11 +361,12 @@ def animated_paths(keys):
     return list(unique.values())
 
 
-def apply(context,pose,chosen,targets,output):
+def apply(context,pose,chosen,targets,output,root=None):
     scene=context.scene
-    option=next((row for row in inventory(scene,pose,targets) if row['key']==chosen),None)
+    option=next((row for row in inventory(scene,pose,targets,root) if row['key']==chosen),None)
     if not option or not option['can_apply']:raise ValueError('現在の対象メッシュに存在する修正版を選択してください。適応済みの本番キーは適応対象ではありません')
     rows=records(scene);plans=[]
+    protected=foreign_keys(rows,root)
     for name in targets:
         obj=scene.objects.get(name)
         if obj is None or obj.type!='MESH' or obj.mode!='OBJECT':raise ValueError('対象をオブジェクトモードにしてください: '+name)
@@ -356,7 +375,10 @@ def apply(context,pose,chosen,targets,output):
         keys=obj.data.shape_keys;candidate=keys.key_blocks[chosen]
         owned={r['key'] for r in rows if r['pose']==pose and name in r['objects']}
         owned.add(pose)
-        old=[key for key in keys.key_blocks if key.name in owned and key!=candidate and key!=keys.reference_key]
+        if (name,pose) in protected and pose in keys.key_blocks:
+            raise ValueError('別キャラの本番キーがあります: '+name+' / '+pose)
+        old=[key for key in keys.key_blocks if key.name in owned and (name,key.name) not in protected
+             and key!=candidate and key!=keys.reference_key]
         for key in keys.key_blocks:
             if key not in old and key.relative_key in old:
                 raise ValueError('旧キーを相対基準に使う別キーがあるため適応できません: '+name+' / '+key.name)
@@ -385,7 +407,7 @@ def apply(context,pose,chosen,targets,output):
             candidate.value=value
             obj.active_shape_key_index=obj.data.shape_keys.key_blocks.find(pose)
         for row in rows:
-            if row['pose']!=pose:continue
+            if row['pose']!=pose or not owned_by(row,root):continue
             if row['key']==chosen:row.update(key=pose,status='applied')
             else:row['status']='superseded'
         save(scene,rows);scene.view_layers[0].update()
@@ -395,12 +417,15 @@ def apply(context,pose,chosen,targets,output):
     return record
 
 
-def history_plan(scene,pose):
+def history_plan(scene,pose,root=None):
     """All registered historical keys in the working scene, independent of current mesh selection."""
     planned={}
-    for row in records(scene):
-        if row['pose']!=pose or row['key']==pose:continue
+    rows=records(scene)
+    protected=foreign_keys(rows,root)
+    for row in rows:
+        if row['pose']!=pose or row['key']==pose or not owned_by(row,root):continue
         for name in row['objects']:
+            if (name,row['key']) in protected:continue
             obj=scene.objects.get(name)
             if obj is None or obj.type!='MESH' or not obj.data.shape_keys:continue
             key=obj.data.shape_keys.key_blocks.get(row['key'])
@@ -410,10 +435,10 @@ def history_plan(scene,pose):
     return {name:sorted(keys) for name,keys in sorted(planned.items())}
 
 
-def clear_history(context,pose,output,token,expected):
+def clear_history(context,pose,output,token,expected,root=None):
     """Deterministic operation called by Loopcut run_python or the verified BlenderMCP."""
     scene=context.scene
-    planned=history_plan(scene,pose)
+    planned=history_plan(scene,pose,root)
     if planned!=expected:raise ValueError('履歴シェイプが実行前に変わりました。一覧を確認して再実行してください')
     plans=[]
     for name,names in planned.items():
@@ -441,7 +466,9 @@ def clear_history(context,pose,output,token,expected):
         if plans:
             rows=records(scene)
             for row in rows:
-                if row['pose']==pose and row['key']!=pose:row['status']='superseded'
+                if (row['pose']==pose and owned_by(row,root)
+                        and any(row['key'] in planned.get(name,()) for name in row['objects'])):
+                    row['status']='superseded'
             save(scene,rows)
             scene.view_layers[0].update()
         core.write_json(Path(output)/'clear.json',record)

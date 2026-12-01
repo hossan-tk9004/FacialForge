@@ -1,7 +1,7 @@
 bl_info = {
     "name": "FacialForge",
     "author": "Facial Reference Project",
-    "version": (0, 34, 22),
+    "version": (0, 35, 0),
     "blender": (4, 2, 0),
     "location": "3D View > Sidebar > Facial Forge",
     "description": "Loopcut HTML workspace for facial references, review and weighted Shape Keys",
@@ -160,9 +160,10 @@ class PROBE_OT_diagnose(bpy.types.Operator):
         if not props.codex_binary:
             props.codex_binary = core.locate_codex()
         if not props.output_root:
-            props.output_root = str(project_memory.default_workspace() / "outputs")
+            props.output_root = str(project_memory.selected_output_root())
         if not props.reference_root:
-            dataset = Path(bpy.path.abspath(props.output_root)).parent / "ARKit-FacialReferenceSet"
+            folder = project_memory.load()
+            dataset = (Path(folder) if folder else project_memory.default_workspace()) / "ARKit-FacialReferenceSet"
             if dataset.is_dir():
                 props.reference_root = str(dataset)
         spec = importlib.util.find_spec("loopcut")
@@ -442,27 +443,57 @@ def finish_saved_jobs(filepath):
         return
     job_retention.finish_external_symmetry_saves(saved)
     runtime = web_workspace._runtime
+    folder = runtime.config.get('workFolder') if runtime else project_memory.load()
     if runtime is not None:
         runtime.saved_blend(saved)
-    else:
-        # The add-on can be reloaded before the user saves, leaving no web runtime.
-        folder = project_memory.load()
-        if not folder:
-            return
-        root = Path(folder).resolve()/'outputs'
+    if not folder:
+        return
+    project = Path(folder).resolve()
+    roots = set()
+    try:
+        roots.add(project_memory.output_root(project, project_memory.last_character(project)))
+    except (OSError, ValueError):
+        pass
+    for scene in bpy.data.scenes:
+        for prop in ('facial_forge_last_job', job_retention.BACKUP_OWNER):
+            job = scene.get(prop)
+            if not isinstance(job, str) or not job:
+                continue
+            for parent in Path(job).parents:
+                if parent.name in ('native-sculpt', 'joint-skinning') and parent.parent.name == 'outputs':
+                    root = parent.parent
+                    name = 'default' if root.parent == project else root.parent.name
+                    try:
+                        if project_memory.output_root(project, name) == root:
+                            roots.add(root)
+                    except (OSError, ValueError):
+                        pass
+                    break
+    if runtime:
+        roots.discard(runtime.store.root)
+    for root in roots:
         try:
             workspace = job_retention.read(root/'web-workspace/workspace.json')
         except FileNotFoundError:
-            return
+            continue
         except (OSError, ValueError) as exc:
             print('Facial Forge: ジョブの整理を保留:', exc)
-            return
+            continue
+        changed = False
         for key, clean, label in job_retention.SAVE_CLEANUP:
-            for job in workspace.get(key, []):
+            pending = workspace.get(key, [])
+            for job in list(pending):
                 try:
-                    clean(root, job, saved)
+                    if clean(root, job, saved):
+                        pending.remove(job)
+                        changed = True
                 except (OSError, ValueError, KeyError, TypeError) as exc:
                     print('Facial Forge: '+label+'ジョブの整理を保留:', exc)
+        if changed:
+            try:
+                core.write_json(root/'web-workspace/workspace.json', workspace)
+            except OSError as exc:
+                print('Facial Forge: ジョブの整理状態を保存できません:', exc)
 
 
 def register():

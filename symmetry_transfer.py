@@ -249,18 +249,21 @@ def review_passed(folder):
     except (OSError,ValueError,KeyError,AttributeError):return False
 
 
-def prepare_external(context,info,expected_scene,source_key=None):
+def prepare_external(context,info,expected_scene,source_key=None,expected_root=None,expected_blend=None):
     """Prompt-export route: same deterministic engine, one backup and one candidate."""
     from . import native_sculpt
     if context.scene.name!=expected_scene:raise ValueError('左右転写の対象シーンが違います')
     if info.get('resolve_after_source_completed'):
         if not source_key or '今回完成' in source_key:raise ValueError('今回完成した実際の反転元キーを指定してください')
-        info=model_symmetry.contract(context.scene,info['source_pose'],info['target_pose'],info['objects'],source_key)
+        info=model_symmetry.contract(context.scene,info['source_pose'],info['target_pose'],info['objects'],source_key,expected_root)
         if info['source_key']!=source_key:raise ValueError('指定した反転元キーがありません')
     else:model_symmetry.validate(context.scene,info)
     p=context.window_manager.loopcut_image_probe
+    root=Path(bpy.path.abspath(p.output_root)).resolve()
+    if expected_root and (root!=Path(expected_root) or bpy.data.filepath!=expected_blend):
+        raise ValueError('左右転写の対象キャラまたは .blend が変わりました')
     framing=json.loads(Path(bpy.path.abspath(p.capture_last_report)).read_text(encoding='utf-8'))['framing']
-    root=Path(bpy.path.abspath(p.output_root)).resolve();folder=root/'symmetry-external'/__import__('uuid').uuid4().hex;folder.mkdir(parents=True)
+    folder=root/'symmetry-external'/__import__('uuid').uuid4().hex;folder.mkdir(parents=True)
     correspondence(context.scene,info,root,framing,p.deform_primary)
     for name in info['objects']:
         obj=context.scene.objects[name]

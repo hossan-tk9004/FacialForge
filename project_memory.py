@@ -1,6 +1,7 @@
 """Per-user last project pointer; never stores API keys or project assets."""
 import json
 import os
+import re
 from pathlib import Path
 
 
@@ -32,11 +33,65 @@ def default_workspace():
     return directory / 'FacialForge' / 'default-workspace'
 
 
-def write_project(folder):
+def character_name(value):
+    if not isinstance(value, str):
+        raise ValueError('キャラ名を入力してください')
+    name = value.strip()
+    if (not name or len(name) > 80 or name.startswith('.') or name.endswith('.')
+            or any(ord(c) < 32 or c in '<>:"/\\|?*' for c in name)
+            or name.casefold() in {'outputs', 'arkit-facialreferenceset', 'test-results', 'project.json'}
+            or re.fullmatch(r'(?i:con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³])', name.split('.')[0].rstrip())):
+        raise ValueError('フォルダに使用できるキャラ名を入力してください')
+    return 'default' if name.casefold() == 'default' else name
+
+
+def output_root(folder, name):
+    folder = Path(folder).resolve()
+    name = character_name(name)
+    target = folder / name / 'outputs'
+    if name == 'default' and (folder/'outputs/web-workspace/workspace.json').is_file():
+        if (target/'web-workspace/workspace.json').is_file():
+            raise ValueError('旧 outputs と default/outputs の両方にデータがあります。保存先を確認してください')
+        target = folder / 'outputs'
+    if target.resolve() != target:
+        raise ValueError('リンク先のフォルダはキャラの保存先に指定できません')
+    return target
+
+
+def characters(folder):
+    folder = Path(folder).resolve()
+    names = []
+    for item in folder.iterdir():
+        try:
+            if (item.name.casefold() != 'default' and item.is_dir()
+                    and (output_root(folder, item.name)/'web-workspace/workspace.json').is_file()):
+                names.append(item.name)
+        except (OSError, ValueError):
+            continue
+    return ['default', *sorted(names, key=str.casefold)]
+
+
+def last_character(folder):
+    try:
+        name = character_name(json.loads((Path(folder)/'project.json').read_text(encoding='utf-8')).get('last_character'))
+        if name in characters(folder):
+            return name
+    except (OSError, ValueError, AttributeError):
+        pass
+    return 'default'
+
+
+def write_project(folder, character='default'):
     from . import core
-    core.write_json(folder / 'project.json', dict(
-        schema_version=1, name=folder.name, dataset='ARKit-FacialReferenceSet',
-        outputs='outputs', workspace='outputs/web-workspace/workspace.json'))
+    path = folder/'project.json'
+    data = json.loads(path.read_text(encoding='utf-8')) if path.is_file() else {}
+    if not isinstance(data, dict):
+        raise ValueError('project.json の形式が不正です')
+    root = output_root(folder, character).relative_to(folder.resolve())
+    data.update(schema_version=1, name=folder.name, dataset='ARKit-FacialReferenceSet',
+                outputs=root.as_posix(), workspace=(root/'web-workspace/workspace.json').as_posix(),
+                last_character=character)
+    core.write_json(path, data)
 
 
 def settings_path():
@@ -58,3 +113,8 @@ def load():
 def save(folder):
     from . import core
     core.write_json(settings_path(),dict(schema_version=1,work_folder=str(folder)))
+
+
+def selected_output_root():
+    folder = Path(load() or default_workspace())
+    return output_root(folder, last_character(folder))

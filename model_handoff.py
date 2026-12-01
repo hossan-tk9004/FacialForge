@@ -47,7 +47,7 @@ def current_state(context, p):
 
 
 def output_folder(p, category):
-    root = Path(bpy.path.abspath(p.output_root)).resolve() if p.output_root else (project_memory.default_workspace() / 'outputs')
+    root = Path(bpy.path.abspath(p.output_root)).resolve() if p.output_root else project_memory.selected_output_root()
     folder = root / category / (datetime.now(timezone.utc).strftime('%Y%m%d_%H%M%S_') + uuid4().hex[:8])
     folder.mkdir(parents=True)
     return folder

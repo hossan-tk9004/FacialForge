@@ -122,8 +122,7 @@ def refresh(p, route='loopcut'):
     if not Path(binary).is_file():
         p.usage_status = '取得不可: Codex実行ファイルがありません'
         return
-    root = Path(bpy.path.abspath(p.output_root)) if p.output_root else (
-        Path(bpy.path.abspath(p.native_sculpt_job)).parent.parent if p.native_sculpt_job else (project_memory.default_workspace() / 'outputs'))
+    root = Path(bpy.path.abspath(p.output_root)) if p.output_root else project_memory.selected_output_root()
     folder = root/'account-status'
     folder.mkdir(parents=True, exist_ok=True)
     p.usage_status = '利用枠を取得中'

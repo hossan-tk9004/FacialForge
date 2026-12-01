@@ -52,9 +52,9 @@ def order(data,poses,*,include_unselected=True):
     return result
 
 
-def contract(scene,source,target,targets,preferred=''):
-    options=shape_revisions.inventory(scene,source,targets)
-    chosen=shape_revisions.selection(scene,source,targets,preferred)
+def contract(scene,source,target,targets,preferred='',root=None):
+    options=shape_revisions.inventory(scene,source,targets,root)
+    chosen=shape_revisions.select_option(options,source,preferred)
     row=next((r for r in options if r['key']==chosen),None)
     if not targets or not row or row['missing'] or row['target_mismatch'] or row['status'] not in ('original','ready','applied'):
         raise ValueError(source+' の完了済みシェイプを全変形対象に用意してください')
@@ -76,10 +76,11 @@ def profile(info):
     return dict(schema_version=1,pose_id=info['target_pose'],review_state='source_shape',views={},modeling_symmetry=info)
 
 
-def prompt(info,scene,targets,key=None,route='LOOPCUT',transfer=None,job_folder=None):
+def prompt(info,scene,targets,key=None,route='LOOPCUT',transfer=None,job_folder=None,output_root=None,blend_file=None):
     import json
     call=("job=symmetry_transfer.prepare_external(bpy.context, "+repr(info)+", expected_scene="+repr(scene)+
-          (", source_key='今回完成した実際のキー名'" if info.get('resolve_after_source_completed') else '')+")")
+          (", source_key='今回完成した実際のキー名'" if info.get('resolve_after_source_completed') else '')+
+          (", expected_root="+repr(output_root)+", expected_blend="+repr(blend_file) if output_root else '')+")")
     return ("# Facial Forge — 固定Python反転（生成AIによる造形・修正なし）\n実行先: "+route+
         "\n反転元キー: "+info['source_key']+"\n対象: "+json.dumps(targets,ensure_ascii=False)+
         "\n頂点対応と三角形補間はFacial Forgeだけで実行する。AIで反転・平滑化・補正せず、未対応は報告する。\n"+

@@ -18,8 +18,8 @@ class Preview:
         self.restore()
         pose=data['selected'];config=data['config'];targets=config['meshTargets'];scene=context.scene
         preferred=data['reviews'].get(pose,{}).get('revisionSource','')
-        options=shape_revisions.inventory(scene,pose,targets) if pose!='Neutral' else []
-        chosen=shape_revisions.selection(scene,pose,targets,preferred) if pose!='Neutral' else ''
+        options=shape_revisions.inventory(scene,pose,targets,config.get('outputRoot')) if pose!='Neutral' else []
+        chosen=shape_revisions.select_option(options,pose,preferred) if pose!='Neutral' else ''
         option=next((r for r in options if r['key']==chosen),None)
         if pose!='Neutral' and (not option or config['deformPrimary'] not in option['objects']):return dict(status='missing',pose=pose,key=chosen)
         facial=set(data['poses']);rows=shape_revisions.records(scene)

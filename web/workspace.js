@@ -137,6 +137,7 @@ function notify(message){
   renderLog();
 }
 async function rawCommand(body){
+  if(state?.characterScope&&body.character_scope===undefined)body={...body,character_scope:state.characterScope};
   const response=await fetch('api/command',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
   if(!response.ok)throw Error('Loopcutへの接続に失敗しました: '+response.status);
   const {command_id}=await response.json();
@@ -146,8 +147,9 @@ async function rawCommand(body){
   });
 }
 function queueEdit(body){
+  const character_scope=state?.characterScope;
   editsInFlight++;
-  const operation=pendingEdits.then(()=>rawCommand({action:'edit',...body}));
+  const operation=pendingEdits.then(()=>rawCommand({action:'edit',...body,character_scope}));
   pendingEdits=operation.catch(()=>{});
   operation.then(()=>editsInFlight--,()=>editsInFlight--);
   operation.catch(notify);
@@ -173,11 +175,13 @@ async function act(action,extra={}){
   const mirror=['mirror','flip_angle','mirror_shape'].includes(action);
   if(mirror){pendingMirror={operation:action,operation_id:crypto.randomUUID(),status:'running',total:action==='mirror'?5:1,completed:0,requests:0,failed:0,cancelled:0};renderStatus();}
   const pose=selected, folder=workFolderDraft;
+  const character_scope=state?.characterScope;
   const autoApply=['preview','capture','generate','generate_all','regenerate','prompt','prompt_checked','prepare_sculpt','sculpt','derive_mouth_close','prepare_sculpt_all','sculpt_all','apply_revision','clear_shape_history','reload_shapes','mirror','flip_angle','open_work_folder','reset_modeling_instructions','rig_start','rig_prompt','mirror_shape'].includes(action);
   try{
     if(state?.projectStatus?.status!=='missing')await flush();
     const command={action,pose,...extra,...(mirror?{operation_id:pendingMirror.operation_id}:{}),...(autoApply&&folder!==null?{work_folder:folder}:{})};
-    await rawCommand(command);
+    const result=await rawCommand({...command,...(character_scope?{character_scope}:{})});
+    if(result?.existingCharacter)window.alert('既存のキャラフォルダを選択しました');
     if((autoApply||action==='set_work_folder')&&folder===workFolderDraft){workFolderDraft=null;$('workFolder').value=state.config.workFolder||'';}
     return true;
   }
@@ -393,6 +397,14 @@ function renderStatus(){
   $('pickWorkFolder').disabled=state.busy||state.folderPicking;
   $('workFolderHint').textContent=workFolderDraft!==null?'作業フォルダ未反映：'+workFolderDraft+' ／ フォーカスを外すかEnterで読み込み':state.folderPicking?'フォルダ選択中…':state.projectStatus?.status==='missing'?'作業フォルダ未選択':'保存先：'+state.config.outputRoot;
   if(workFolderDraft===null&&state.projectStatus)$('workFolderHint').textContent+=' ／ '+state.projectStatus.message;
+  const characters=$('characterName');
+  const options='<option value="">＋新規キャラ</option>'+(state.characters||[]).map(name=>`<option value="${esc(name)}">${esc(name)}</option>`).join('');
+  if(characters._options!==options){characters.innerHTML=options;characters._options=options;}
+  if($('newCharacter').style.display==='none')characters.value=state.config.characterName||'';
+  characters.disabled=$('createCharacter').disabled=busy||!state.characters?.length;
+  $('characterSceneCheck').style.display=state.characterSceneConfirmed===false&&state.characters?.length?'':'none';
+  $('characterSceneHint').textContent=`対象を確認してください · ${state.blendFile||'未保存の .blend'} / ${state.scene}`;
+  $('confirmCharacterScene').disabled=busy;
   $('datasetWarning').hidden=!state.datasetWarning;
   if($('datasetWarning').textContent!==(state.datasetWarning||''))$('datasetWarning').textContent=state.datasetWarning||'';
   $('restoreDatasetIndex').hidden=!state.canRestoreDatasetIndex;
@@ -518,6 +530,11 @@ function renderStatus(){
   $('resumeSculptBatch').hidden=!batchCanContinue;
   $('resumeSculptBatch').disabled=busy||routeUnavailable;
   $('sendPrompt').disabled=!state.sculptBusy;
+  if(state.characterSceneConfirmed===false){
+    for(const id of ['neutralPreview','neutralCaptureDetail','runModel','runCheckedModel','runPoseModel',
+      'runRigEyes','runRigJaw','reviseShape','rebuildShape','mirrorShape','applyRevision','clearShapeHistory',
+      'resume','resumeSculptBatch'])$(id).disabled=true;
+  }
 }
 function renderSculptStatus(snapshot){
   const batch=snapshot?.sculptBatch;
@@ -589,14 +606,17 @@ function initializeGenerationFold(snapshot){
 }
 function applySnapshot(next){
   initializeGenerationFold(next);
-  if(state&&(next.config.workFolder!==state.config.workFolder||next.config.outputRoot!==state.config.outputRoot)){
+  const switched=state&&(next.characterScope!==state.characterScope||next.config.workFolder!==state.config.workFolder||next.config.outputRoot!==state.config.outputRoot);
+  if(switched){
     workFolderDraft=null;pendingVersions.clear();checkedExpressions.clear();lastList='';
+    clearTimeout(editTimer);draft={};profileDraft=null;pendingPoseSelection=null;
+    $('newCharacter').style.display='none';
   }
   for(const pending of pendingVersions.values()){
     const row=next.reviews[pending.pose]?.views[pending.angle];
     if(row){pending.confirmed=structuredClone(row);pending.confirmedApproval=next.approvals[pending.pose];}
   }
-  if(state&&(editsInFlight||Object.keys(draft).length||profileDraft)){
+  if(state&&!switched&&(editsInFlight||Object.keys(draft).length||profileDraft)){
     next.config={...next.config,...state.config,...draft};
     next.reviews={...next.reviews,...state.reviews};
   }
@@ -617,7 +637,7 @@ function applySnapshot(next){
   selected=state.selected;
   renderShapeOptions();renderStatus();renderList();updateReviewCards();renderMeshes();
   if(editing||Object.keys(draft).length||profileDraft)return;
-  for(const key of ['workFolder','datasetPath','neutralPath','characterName','generationNote','overallMemo','modelMode','manualModel','manualEffort','captureForward','executionMode'])$(key).value=key==='workFolder'?(workFolderDraft??(state.projectStatus?.status==='missing'?'':state.config.workFolder||'')):state.config[key]??'';
+  for(const key of ['workFolder','datasetPath','neutralPath','generationNote','overallMemo','modelMode','manualModel','manualEffort','captureForward','executionMode'])$(key).value=key==='workFolder'?(workFolderDraft??(state.projectStatus?.status==='missing'?'':state.config.workFolder||'')):state.config[key]??'';
   $('symmetryMode').checked=!!state.config.symmetry;
   $('tileGeneration').checked=state.config.tileGeneration!==false;
   $('neutralResolution').value=state.config.neutralResolution;
@@ -667,7 +687,21 @@ function syncWorkspaceRecovery(snapshot){
 workspaceRecoveryButton.onclick=()=>$('workspaceRecovery').showModal();
 $('recoverPickFolder').onclick=()=>{ $('workspaceRecoveryError').textContent=''; act('pick_work_folder'); };
 $('recoverDefaultFolder').onclick=()=>{ $('workspaceRecoveryError').textContent=''; act('open_default_workspace'); };
-for(const key of ['datasetPath','neutralPath','characterName','generationNote','overallMemo','modelMode','manualModel','manualEffort','deformPrimary','captureForward','executionMode'])$(key).addEventListener('change',()=>configEdit(key,$(key).value));
+for(const key of ['datasetPath','neutralPath','generationNote','overallMemo','modelMode','manualModel','manualEffort','deformPrimary','captureForward','executionMode'])$(key).addEventListener('change',()=>configEdit(key,$(key).value));
+$('characterName').onchange=async()=>{
+  const name=$('characterName').value;
+  $('newCharacter').style.display=name?'none':'';
+  if(!name){$('newCharacterName').focus();return;}
+  if(!await act('select_character',{name}))$('characterName').value=state.config.characterName;
+};
+$('createCharacter').onclick=async()=>{
+  if(await act('create_character',{name:$('newCharacterName').value})){
+    $('newCharacter').style.display='none';
+    $('newCharacterName').value='';
+    $('characterName').value=state.config.characterName;
+  }
+};
+$('confirmCharacterScene').onclick=()=>act('confirm_character_scene',{blend_file:state.blendFile,scene:state.scene});
 $('manualModel').addEventListener('change',()=>{
   renderModelChoices();
   const menu=$('manualEffort');
@@ -783,8 +817,9 @@ function syncInterruptedJobs(snapshot){
   select.value=pending?interruptedChoicePending:snapshot.currentInterruptedJob||'';
   select.disabled=snapshot.busy||!options.length||!!interruptedChoicePending;
   $('discardJobControls').style.display=options.length||batch?'flex':'none';
-  $('discardJob').disabled=snapshot.busy||!options.length||!!interruptedChoicePending;
-  $('discardAllJobs').disabled=snapshot.busy||(!options.length&&!batch)||!!interruptedChoicePending;
+  const discardBlocked=snapshot.characterSceneConfirmed===false||snapshot.busy||!!interruptedChoicePending;
+  $('discardJob').disabled=discardBlocked||!options.length;
+  $('discardAllJobs').disabled=discardBlocked||(!options.length&&!batch);
   if(interruptedChoicePending){
     for(const id of ['resume','autoCreditResume'])$(id).disabled=true;
   }

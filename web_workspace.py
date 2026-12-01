@@ -42,6 +42,8 @@ class Runtime:
     def __init__(self, context, restore_last_project=None):
         self.window = context.window
         self.scene = context.scene.name
+        self.character_scene = self.scene_identity(context)
+        self.character_scope = uuid4().hex
         p = context.window_manager.loopcut_image_probe
         self.codex_path = core.locate_codex()
         self.use_project_memory = not bpy.app.background if restore_last_project is None else restore_last_project
@@ -58,9 +60,10 @@ class Runtime:
                 project = None
                 self.workspace_problem = str(exc)
             root = project/'outputs' if project else Path.home()/'Documents'/'FacialForge'/'default-workspace'/'outputs'
+        character = 'default'
         initial=dict(
             datasetPath=p.reference_root, neutralPath=p.target_neutral_dir,
-            characterName='Character_01',
+            characterName=character,
             outputRoot=str(root), workFolder=str(project) if project else '', autoResumeAfterCredits=False, executionMode='loopcut' if loopcut_available() else 'codex', modelMode=p.model_mode, manualModel=p.manual_model or 'gpt-6.2-sol',
             manualEffort=p.manual_effort, symmetry=p.symmetry_enabled, generationNote=p.note,
             overallMemo=p.deform_instructions.as_string() if p.deform_instructions else '',
@@ -74,8 +77,7 @@ class Runtime:
             baseline='', baselineSha='',
             sculptJob=p.native_sculpt_job,rigJob=p.rig_job,previewFraming=None)
         if not explicit_root:
-            dataset = project/'ARKit-FacialReferenceSet' if project else None
-            initial.update(datasetPath=str(dataset) if dataset and (dataset/'manifest.json').is_file() else '',
+            initial.update(datasetPath='',
                 neutralPath='',captureReport='',baseline='',baselineSha='',sculptJob='',rigJob='',activeOperation='sculpt',
                 captureTargets=[],meshTargets=[],capturePrimary='',deformPrimary='',overallMemo='',generationNote='')
         self.transport = web_state.Transport(Path(__file__).with_name('web'))
@@ -104,11 +106,12 @@ class Runtime:
                 project.stat()
                 if not project.is_dir():
                     raise NotADirectoryError(f'作業フォルダがディレクトリではありません: {project}')
+            if project and not explicit_root:
+                character = project_memory.last_character(project)
+                root = project_memory.output_root(project, character)
             self.store = web_state.Workspace(root, initial)
-            self.config.update(workFolder=str(project) if project else '', outputRoot=str(self.store.root))
+            self.config.update(workFolder=str(project) if project else '', outputRoot=str(self.store.root), characterName=character)
             self.initialize_store(context, p)
-            if project and not remembered and not explicit_root and not (project/'project.json').is_file():
-                project_memory.write_project(project)
             self.store.save()
         except (OSError, ValueError, KeyError, TypeError) as exc:
             if explicit_root:
@@ -154,7 +157,7 @@ class Runtime:
         return self.store.data['config']
 
     def busy(self):
-        return bool(self.rig_job or self.history_clear_job or self.thread or self.pending or native_loopcut.active() or codex_sculpt.active() or addon().settings().running or (self.store.data.get('sculptBatch') or {}).get('status') in ('running','stopping'))
+        return bool(self.native_job or self.rig_job or self.history_clear_job or self.thread or self.pending or native_loopcut.active() or codex_sculpt.active() or addon().settings().running or (self.store.data.get('sculptBatch') or {}).get('status') in ('running','stopping'))
 
     def idle(self):
         native_busy=False
@@ -170,11 +173,23 @@ class Runtime:
         return nullcontext()
 
     def scene_check(self, context):
+        if self.character_scene is None:
+            raise ValueError('キャラ切り替え後の対象を確認してください')
+        if self.scene_identity(context) != self.character_scene and self.config.get('workFolder'):
+            raise ValueError('開いている .blend またはシーンが変わりました。対象を確認してください')
         if context.scene.name != self.scene:
             raise ValueError('シーンが変わりました。一覧を再読み込みして対象を確認してください')
 
+    @staticmethod
+    def scene_identity(context):
+        return (bpy.data.filepath, context.scene.name)
+
     def dataset_manifest(self):
         value=self.config.get('datasetPath','')
+        if not value and self.config.get('workFolder'):
+            common=Path(self.config['workFolder'])/'ARKit-FacialReferenceSet'/'manifest.json'
+            if common.is_file():
+                return common
         if not value:
             return None
         path=Path(value)
@@ -259,7 +274,8 @@ class Runtime:
         poses = [p['pose_id'] for p in manifest['poses'] if p['pose_id'] != 'Neutral']
         if len(set(poses))!=len(poses) or any(not re.fullmatch(r'[A-Za-z][A-Za-z0-9_]{0,79}',pose) for pose in poses):
             raise ValueError('重複または不正な表情IDがあります')
-        self.config['datasetPath'] = str(manifest_path.parent.resolve())
+        if self.config.get('datasetPath'):
+            self.config['datasetPath'] = str(manifest_path.parent.resolve())
         self.store.data['poses'] = poses
         if self.store.data['selected'] not in ['Neutral'] + poses:
             self.store.data['selected'] = 'Neutral'
@@ -267,7 +283,7 @@ class Runtime:
 
     def import_history(self):
         """No generation: import saved versions bound to the current Neutral folder only."""
-        if not self.config.get('datasetPath') or self.dataset_warning():
+        if self.dataset_manifest() is None or self.dataset_warning():
             return
         root = self.store.root
         neutral = Path(self.config.get('neutralPath') or '.').resolve()
@@ -355,7 +371,7 @@ class Runtime:
                 return str(path.resolve())
         return ''
 
-    def set_work_folder(self, context, value):
+    def set_work_folder(self, context, value, character=None):
         self.idle()
         if not isinstance(value, str) or not value.strip():
             raise ValueError('作業フォルダのフルパスを指定してください')
@@ -363,24 +379,25 @@ class Runtime:
         if not folder.is_absolute():
             raise ValueError('作業フォルダはフルパスで指定してください')
         folder = folder.resolve()
-        root = folder/'outputs'
+        if character is None:
+            character = (self.config['characterName'] if str(folder)==self.config.get('workFolder')
+                         else project_memory.last_character(folder))
+        root = project_memory.output_root(folder, character)
         if root == self.store.root:
             if not self.store.read_only:
                 self.remember_project();return
-        dataset = folder/'ARKit-FacialReferenceSet'
         folder.mkdir(parents=True, exist_ok=True)
         initial = copy.deepcopy(self.config)
         # A new project starts with settings, not another project's approvals or captures.
-        initial.update(workFolder=str(folder), outputRoot=str(root), datasetPath=str(dataset) if (dataset/'manifest.json').is_file() else '',
+        initial.update(workFolder=str(folder), outputRoot=str(root), datasetPath='', characterName=character,
                        neutralPath='',captureReport='',previewFraming=None,sculptJob='',rigJob='',activeOperation='sculpt',baseline='',baselineSha='',
                        overallMemo='',generationNote='',captureTargets=[],meshTargets=[],capturePrimary='',deformPrimary='',
                        sculptSymmetry=False,sculptSymmetryPairs={},sculptMirrorPoses={},autoResumeAfterCredits=False)
         candidate = web_state.Workspace(root, initial)
         candidate.data['config']={**initial,**candidate.data['config']}
-        candidate.data['config'].update(workFolder=str(folder),outputRoot=str(root))
-        if not candidate.data['config'].get('datasetPath'):
-            candidate.data['config']['datasetPath']=initial['datasetPath']
+        candidate.data['config'].update(workFolder=str(folder),outputRoot=str(root),characterName=character)
         front_preview.close(self)
+        self.expression_preview.restore()
         previous = self.store
         self.store = candidate
         self.config['autoResumeAfterCredits']=self.config.get('autoResumeAfterCredits') is True
@@ -393,8 +410,6 @@ class Runtime:
             self.load_dataset()
             self.import_history()
             self.refresh_meshes(context)
-            if not (folder/'project.json').is_file():
-                project_memory.write_project(folder)
             self.store.log('作業フォルダ: '+str(folder))
             self.store.save()
             if previous.dirty:
@@ -402,21 +417,29 @@ class Runtime:
         except Exception:
             self.store = previous
             raise
-        self.native_job = None
         self._mirror_progress=None
-        p=self.apply(context)
+        p=addon().settings()
+        p.output_root=str(root)
+        p.native_sculpt_job=self.config.get('sculptJob','')
+        p.rig_job=self.config.get('rigJob','')
         for key in ('deform_status','native_status','native_report','native_chat_export','weight_profile','weight_workspace_profile','weight_expression_memo','weight_handoff','handoff_prompt','sculpt_mirror','sculpt_revision_profile'):
             setattr(p,key,'')
         p.weight_angles.clear()
         self.workspace_problem = ''
+        self.character_scene = None
+        self.character_scope = uuid4().hex
         self.usage_due = True
         self.finish_discarded_jobs()
         self.remember_project()
 
     def remember_project(self):
-        if self.use_project_memory and not self.store.read_only and self.config.get('workFolder'):
-            try:project_memory.save(self.config['workFolder'])
-            except OSError as exc:self.store.log('作業フォルダの記憶に失敗: '+str(exc))
+        if not self.store.read_only and self.config.get('workFolder'):
+            folder=Path(self.config['workFolder'])
+            try:
+                project_memory.write_project(folder, self.config['characterName'])
+                if self.use_project_memory:
+                    project_memory.save(folder)
+            except (OSError, ValueError) as exc:self.store.log('作業フォルダの記憶に失敗: '+str(exc))
 
     def sanitize_project_files(self):
         c=self.config;data=self.store.data
@@ -533,8 +556,7 @@ end try'''
         core.modeling_route = c['executionMode']
         p.output_root = str(self.store.root)
         p.codex_binary = self.codex_path
-        for prop, key in [('reference_root','datasetPath'),
-                          ('target_neutral_dir','neutralPath'), ('model_mode','modelMode'),
+        for prop, key in [('target_neutral_dir','neutralPath'), ('model_mode','modelMode'),
                           ('manual_model','manualModel'), ('manual_effort','manualEffort'),
                           ('capture_primary','capturePrimary'), ('deform_primary','deformPrimary'),
                           ('capture_forward','captureForward'), ('capture_scale','captureScale'),
@@ -546,6 +568,8 @@ end try'''
                           ('native_sculpt_job','sculptJob')]:
             if key in c:
                 setattr(p, prop, c[key])
+        manifest=self.dataset_manifest()
+        p.reference_root=str(manifest.parent) if manifest else ''
         framing = c.get('previewFraming')
         p.capture_preview_framing = json.dumps(framing) if framing is not None else ''
         for rows, key in [(p.capture_objects, 'captureTargets'), (p.deform_objects, 'meshTargets')]:
@@ -599,7 +623,7 @@ end try'''
             if key in patch:
                 if type(patch[key]) is not bool:raise ValueError(key+' はON/OFFで指定してください')
                 c[key]=patch[key]
-        strings = ['datasetPath','neutralPath','characterName','generationNote','overallMemo',
+        strings = ['datasetPath','neutralPath','generationNote','overallMemo',
                    'capturePrimary','deformPrimary','captureForward','modelMode','manualModel','manualEffort','executionMode']
         if 'executionMode' in patch:
             if patch['executionMode'] not in ('loopcut','codex'):
@@ -967,14 +991,14 @@ end try'''
         if source and revision:
             row=self.store.profile(pose)
             preferred=revision.get('source_key') if isinstance(revision,dict) else row.get('revisionSource','')
-            chosen=shape_revisions.selection(context.scene,pose,self.config['meshTargets'],preferred)
+            chosen=shape_revisions.selection(context.scene,pose,self.config['meshTargets'],preferred,self.store.root)
             profile=dict(schema_version=1,pose_id=pose,views={},expression_memo=row.get('memo',''),
                          shape_revision=dict(source_key=chosen),revision_mirror_source=source)
             p.sculpt_revision_profile=json.dumps(profile,ensure_ascii=False)
             return p,profile
         if source:
             source_profile=self.store.profile(source)
-            info=model_symmetry.contract(context.scene,source,pose,self.config['meshTargets'],source_profile.get('revisionSource',''))
+            info=model_symmetry.contract(context.scene,source,pose,self.config['meshTargets'],source_profile.get('revisionSource',''),self.store.root)
             p.sculpt_mirror=json.dumps(info,ensure_ascii=False)
             return p,model_symmetry.profile(info)
         profile = self.store.weights(pose)
@@ -1019,7 +1043,7 @@ end try'''
             source = model_symmetry.source_for(self.store.data,pose)
             if source and source not in poses:
                 model_symmetry.contract(context.scene,source,pose,self.config['meshTargets'],
-                                        self.store.profile(source).get('revisionSource',''))
+                                        self.store.profile(source).get('revisionSource',''),self.store.root)
         return poses
 
     def check_sculpt_batch(self, context, checked=None):
@@ -1269,13 +1293,8 @@ end try'''
         remembered = (self.config.get('sculptJob'), self.config.get('rigJob'))
         return job_retention.interrupted(self.store.root, self.store.data['jobs'], self.current_job(), remembered)
 
-    def require_idle_job_selection(self):
-        self.idle()
-        if self.native_job is not None:
-            raise ValueError('実行中のジョブの完了を待ってください')
-
     def select_interrupted_job(self, job):
-        self.require_idle_job_selection()
+        self.idle()
         option = next((item for item in self.interrupted_job_options() if item['id'] == job), None)
         if not option:
             raise ValueError('中断ジョブを選び直してください')
@@ -1293,7 +1312,7 @@ end try'''
         return batch if batch.get('status') in ('stopped', 'interrupted') else None
 
     def discard_interrupted_jobs(self, command, discard_all=False):
-        self.require_idle_job_selection()
+        self.idle()
         if command.get('confirmed') is not True:
             raise ValueError('中断ジョブの破棄には確認が必要です')
         options = self.interrupted_job_options()
@@ -1399,9 +1418,9 @@ end try'''
             if record.get('token')!=job['token'] or record.get('pose')!=job['pose'] or record.get('status') not in ('cleared','noop'):
                 raise ValueError('削除結果の識別情報が一致しません')
             scene=bpy.data.scenes[job['scene']]
-            if shape_revisions.history_plan(scene,job['pose']):raise ValueError('削除されていない履歴キーがあります')
+            if shape_revisions.history_plan(scene,job['pose'],self.store.root):raise ValueError('削除されていない履歴キーがあります')
             profile=self.store.profile(job['pose'])
-            profile['revisionSource']=shape_revisions.selection(scene,job['pose'],self.config['meshTargets'])
+            profile['revisionSource']=shape_revisions.selection(scene,job['pose'],self.config['meshTargets'],root=self.store.root)
             if record['removed_count']:
                 if (self.store.data.get('creditRecovery') or {}).get('status') in ('checking','waiting','armed','resuming'):
                     self.set_credit_recovery(False)
@@ -1429,7 +1448,7 @@ end try'''
 
     def start_history_clear(self,context,pose):
         self.idle();self.scene_check(context);self.store.profile(pose)
-        fresh=shape_revisions.refresh(context.scene,pose,self.config['meshTargets'],self.store.profile(pose).get('revisionSource',''))
+        fresh=shape_revisions.refresh(context.scene,pose,self.config['meshTargets'],self.store.profile(pose).get('revisionSource',''),self.store.root)
         self.store.profile(pose)['revisionSource']=fresh['selection']
         expected=fresh['history']
         native=loopcut_available()
@@ -1441,7 +1460,7 @@ end try'''
         folder.mkdir(parents=True)
         job=dict(pose=pose,folder=folder,token=token,scene=context.scene.name,route='Loopcut' if native else 'BlenderMCP',
                  had_marker=codex_sculpt.MARKER in context.scene,old_marker=context.scene.get(codex_sculpt.MARKER))
-        payload=dict(pose=pose,output=str(folder),token=token,expected=expected)
+        payload=dict(pose=pose,output=str(folder),token=token,expected=expected,root=str(self.store.root))
         manifest=dict(source_scene=context.scene.name,codex_nonce=token)
         context.scene[codex_sculpt.MARKER]=token
         self.store.data['historyClear']=dict(status='running',pose=pose,route=job['route'])
@@ -1514,7 +1533,7 @@ end try'''
         token=uuid4().hex;folder=self.store.root/'shape-history-reload'/pose/token;folder.mkdir(parents=True)
         job=dict(operation='reload',pose=pose,folder=folder,token=token,scene=context.scene.name,route='Loopcut' if native else 'BlenderMCP',
                  had_marker=codex_sculpt.MARKER in context.scene,old_marker=context.scene.get(codex_sculpt.MARKER))
-        payload=dict(_action='refresh',pose=pose,targets=self.config['meshTargets'],preferred=profile.get('revisionSource',''),output=str(folder),token=token)
+        payload=dict(_action='refresh',pose=pose,targets=self.config['meshTargets'],preferred=profile.get('revisionSource',''),output=str(folder),token=token,root=str(self.store.root))
         manifest=dict(source_scene=context.scene.name,codex_nonce=token);context.scene[codex_sculpt.MARKER]=token
         self.store.data['shapeReload']=dict(status='running',pose=pose,route=job['route'])
         try:
@@ -1593,6 +1612,8 @@ end try'''
         self.store.dirty=True
 
     def tick_credit_recovery(self,context):
+        if self.character_scene != self.scene_identity(context):
+            return
         if self.config.get('autoResumeAfterCredits') is not True or self.busy():return
         state=self.store.data.get('creditRecovery')
         if not state or state.get('job')!=self.current_job() or state.get('status')=='armed':
@@ -1775,6 +1796,8 @@ end try'''
 
     def execute(self, context, cmd):
         action = cmd['action']
+        if 'character_scope' in cmd and cmd['character_scope'] != self.character_scope:
+            raise ValueError('キャラが切り替わりました。現在のキャラを確認してください')
         if self.store.read_only and action not in ('set_work_folder', 'pick_work_folder', 'open_default_workspace', 'ui_ready'):
             raise ValueError('作業フォルダを選択してください')
         if action in ('prompt','prepare_sculpt','sculpt','prepare_sculpt_all','sculpt_all','derive_mouth_close','apply_revision','clear_shape_history','rig_start','rig_prompt','resume','mirror_shape','set_work_folder','reload_models','reload_meshes','reload_capture_meshes') and not self.busy():
@@ -1787,6 +1810,8 @@ end try'''
             self.set_work_folder(context,cmd['work_folder'])
             if pose in ['Neutral'] + self.store.data['poses']:
                 self.store.data['selected'] = pose
+        if action in ('resume', 'discard_job', 'discard_all_jobs'):
+            self.scene_check(context)
         if action == 'set_auto_credit_resume':
             if cmd.get('enabled') is True and cmd.get('job'):
                 self.select_interrupted_job(cmd['job'])
@@ -1796,7 +1821,9 @@ end try'''
             if not self.busy() and any(k in changes for k in ('previewExpression','meshTargets','deformPrimary')):
                 self.expression_preview.restore();self.store.data.pop('expressionPreview',None)
             self.edit(cmd)
-            if self.config.get('previewExpression') and not self.busy() and not front_preview.is_open(self) and ('selected' in cmd or 'revisionSource' in cmd.get('profile',{}) or any(k in changes for k in ('previewExpression','meshTargets','deformPrimary'))):
+            if (self.config.get('previewExpression') and self.character_scene==self.scene_identity(context)
+                    and not self.busy() and not front_preview.is_open(self)
+                    and ('selected' in cmd or 'revisionSource' in cmd.get('profile',{}) or any(k in changes for k in ('previewExpression','meshTargets','deformPrimary')))):
                 self.scene_check(context)
                 self.store.data['expressionPreview']=self.expression_preview.apply(context,self.store.data)
         elif action == 'mirror_shape':
@@ -1804,7 +1831,7 @@ end try'''
             pair=model_symmetry.pair(self.store.data['poses'],pose)
             if not pair:raise ValueError('左右で対になる表情を選択してください')
             source=pair[1] if pose==pair[0] else pair[0]
-            info=model_symmetry.contract(context.scene,source,pose,self.config['meshTargets'],self.store.profile(source).get('revisionSource',''))
+            info=model_symmetry.contract(context.scene,source,pose,self.config['meshTargets'],self.store.profile(source).get('revisionSource',''),self.store.root)
             p=self.apply(context);previous=p.sculpt_mirror;p.sculpt_mirror=json.dumps(info,ensure_ascii=False)
             try:
                 _,current,warnings,_=native_sculpt.preflight(context,p)
@@ -1829,6 +1856,28 @@ end try'''
             self.store.copy_opposite_settings(pose)
         elif action == 'set_work_folder':
             self.set_work_folder(context,cmd.get('path',''))
+        elif action == 'confirm_character_scene':
+            self.idle()
+            identity=self.scene_identity(context)
+            if (cmd.get('blend_file', identity[0]), cmd.get('scene', identity[1])) != identity:
+                raise ValueError('開いている .blend またはシーンが変わりました。対象を確認し直してください')
+            self.refresh_meshes(context)
+            self.character_scene=identity
+        elif action in ('select_character', 'create_character'):
+            folder=Path(self.config['workFolder'])
+            requested=project_memory.character_name(cmd.get('name'))
+            if action=='create_character':
+                match=next((item for item in folder.iterdir() if item.name.casefold()==requested.casefold()),None)
+                if match is not None and not match.is_dir():
+                    raise ValueError('同名のファイルがあります')
+                name=match.name if match is not None else requested
+            else:
+                if requested not in project_memory.characters(folder):
+                    raise ValueError('キャラフォルダが見つかりません')
+                name=requested
+                match=None
+            self.set_work_folder(context,str(folder),project_memory.character_name(name))
+            return dict(existingCharacter=match is not None)
         elif action == 'open_default_workspace':
             self.set_work_folder(context, str(project_memory.default_workspace()))
         elif action == 'pick_work_folder':
@@ -1907,7 +1956,8 @@ end try'''
                     sections.append('## mouthClose\n造形AIは使いません。jawOpen と jawOpen_mouthClose を本番キーに適応後、Facial Forgeの差分計算を実行してください。')
                 elif source and source in poses:
                     info = dict(source_pose=source,target_pose=pose,source_key='今回完成したキー',objects=self.config['meshTargets'],shapes={},resolve_after_source_completed=True)
-                    sections.append(model_symmetry.prompt(info,context.scene.name,self.config['meshTargets'],route=mode.upper()))
+                    sections.append(model_symmetry.prompt(info,context.scene.name,self.config['meshTargets'],route=mode.upper(),
+                                                         output_root=str(self.store.root),blend_file=bpy.data.filepath))
                 else:
                     p, profile = self.bind_weights(context,pose)
                     folder,_ = model_handoff.export_modeling_prompt(context,p,pose,profile,mode.upper())
@@ -1933,7 +1983,8 @@ end try'''
                 payload['paired_modeling_symmetry']=plan
                 core.write_json(folder/'handoff.json',payload)
                 with (folder/'prompt.md').open('a',encoding='utf-8') as stream:
-                    stream.write('\n\n## 上の造形完了後に続ける左右対称造形\n'+model_symmetry.prompt(plan,context.scene.name,self.config['meshTargets'],route=mode.upper()))
+                    stream.write('\n\n## 上の造形完了後に続ける左右対称造形\n'+model_symmetry.prompt(plan,context.scene.name,self.config['meshTargets'],route=mode.upper(),
+                                                                                                      output_root=str(self.store.root),blend_file=bpy.data.filepath))
             self.store.data['handoffPrompt']=(folder/'prompt.md').read_text(encoding='utf-8')
             self.store.data['handoffPath']=str(folder/'prompt.md')
             self.store.data['handoffTarget']=mode
@@ -1992,7 +2043,7 @@ end try'''
             revision=None
             if cmd.get('revision_mode'):
                 row=self.store.profile(pose)
-                source=cmd.get('source_key') or shape_revisions.selection(context.scene,pose,self.config['meshTargets'],row.get('revisionSource',''))
+                source=cmd.get('source_key') or shape_revisions.selection(context.scene,pose,self.config['meshTargets'],row.get('revisionSource',''),self.store.root)
                 revision=shape_revisions.request(context,p,pose,cmd['revision_mode'],source,row.get('revisionPrompt',''))
             _, current, warnings, _ = native_sculpt.preflight(context,p)
             token = native_sculpt.warning_token(current,warnings)
@@ -2014,7 +2065,7 @@ end try'''
             self.scene_check(context)
             row=self.store.profile(pose)
             chosen=cmd.get('source_key') or row.get('revisionSource','')
-            fresh=shape_revisions.refresh(context.scene,pose,self.config['meshTargets'],chosen)
+            fresh=shape_revisions.refresh(context.scene,pose,self.config['meshTargets'],chosen,self.store.root)
             row['revisionSource']=fresh['selection'];self.store.dirty=True
             if not any(option['key']==chosen and option['can_apply'] for option in fresh['options']):
                 raise ValueError('選択した修正版は削除されたか適応できない状態です。一覧を再取得しました。適応するキーを選び直してください')
@@ -2025,7 +2076,7 @@ end try'''
             if dependency_wait and not native_sculpt.same_guard(native_sculpt.source_guard(context,batch['ignored']),batch['guard']):
                 raise ValueError('バッチ開始後のシーン変更を確認してください。計算元の適応前に造形条件を揃えてください')
             folder=self.store.root/'shape-applications'/uuid4().hex
-            result=shape_revisions.apply(context,pose,chosen,self.config['meshTargets'],folder)
+            result=shape_revisions.apply(context,pose,chosen,self.config['meshTargets'],folder,self.store.root)
             row['revisionSource']=pose
             self.store.data['shapeApplication']=result
             batch=self.store.data.get('sculptBatch')
@@ -2169,10 +2220,11 @@ end try'''
 
     def publish(self, context):
         core.modeling_route = self.config['executionMode']
-        if self.config.get('previewExpression') and not self.busy() and not front_preview.is_open(self):
+        if (self.config.get('previewExpression') and self.character_scene==self.scene_identity(context)
+                and not self.busy() and not front_preview.is_open(self)):
             pose=self.store.data['selected'];targets=self.config['meshTargets']
             preferred=self.store.data['reviews'].get(pose,{}).get('revisionSource','')
-            chosen=shape_revisions.selection(context.scene,pose,targets,preferred) if pose!='Neutral' else ''
+            chosen=shape_revisions.selection(context.scene,pose,targets,preferred,self.store.root) if pose!='Neutral' else ''
             preview=self.store.data.get('expressionPreview') or {}
             if preview.get('pose')!=pose or preview.get('key')!=chosen or self.expression_preview.scene!=context.scene.name:
                 self.store.data['expressionPreview']=self.expression_preview.apply(context,self.store.data)
@@ -2201,18 +2253,22 @@ end try'''
         elif c.get('datasetPath') or c.get('neutralPath') or c.get('meshTargets') or c.get('overallMemo'):status='configured';message='表情集・設定を読み込みました（画像・造形の進捗はありません）'
         else:status='empty';message='作業フォルダ内に画像・進捗がありません。空の状態で表示しています。'
         data['projectStatus']=dict(status=status,message=message,path=folder)
+        data['characterScope']=self.character_scope
+        data['characters']=project_memory.characters(folder) if folder and not self.store.read_only else []
+        data['characterSceneConfirmed']=self.character_scene==self.scene_identity(context)
+        data['blendFile']=bpy.data.filepath
         pose = self.store.data['selected']
         pair=model_symmetry.pair(data['poses'],pose)
         mirror_source=(pair[1] if pose==pair[0] else pair[0]) if pair else None
         ready=False
         if mirror_source:
-            chosen=shape_revisions.selection(context.scene,mirror_source,c['meshTargets'],self.store.profile(mirror_source).get('revisionSource',''))
-            options=shape_revisions.inventory(context.scene,mirror_source,c['meshTargets'])
+            options=shape_revisions.inventory(context.scene,mirror_source,c['meshTargets'],self.store.root)
+            chosen=shape_revisions.select_option(options,mirror_source,self.store.profile(mirror_source).get('revisionSource',''))
             ready=any(r['key']==chosen and not r['missing'] and not r['target_mismatch'] and r['status'] in ('original','ready','applied') and c['deformPrimary'] in r['objects'] for r in options)
         data['fixedMirrorAvailable']=dict(ready=ready,source=mirror_source)
-        data['historyShapeCount']=sum(len(names) for names in shape_revisions.history_plan(context.scene,pose).values()) if pose!='Neutral' else 0
+        data['historyShapeCount']=sum(len(names) for names in shape_revisions.history_plan(context.scene,pose,self.store.root).values()) if pose!='Neutral' else 0
         data['resumeInvalidated']=bool(c.get('sculptJob') and c['sculptJob']==self.store.data.get('historyClearedJob'))
-        data['shapeOptions']=shape_revisions.inventory(context.scene,pose,c['meshTargets']) if pose!='Neutral' else []
+        data['shapeOptions']=shape_revisions.inventory(context.scene,pose,c['meshTargets'],self.store.root) if pose!='Neutral' else []
         data['sculptSymmetryTargets']={target:source for target in self.store.data['poses'] if (source:=model_symmetry.source_for(self.store.data,target))}
         data['rigAvailability']={kind:joint_skinning.availability(self.store,kind) for kind in joint_skinning.KINDS}
         data['rigBusy']=bool(self.rig_job)
@@ -2225,7 +2281,7 @@ end try'''
         data['rigKind']=self.rig_job['kind'] if self.rig_job else None
         data['mouthClose']=shape_revisions.mouth_close_status(context.scene,c['meshTargets']) if pose=='mouthClose' else None
         preferred=self.store.profile(pose).get('revisionSource','') if pose!='Neutral' else ''
-        data['revisionSelection']=shape_revisions.selection(context.scene,pose,c['meshTargets'],preferred) if pose!='Neutral' else ''
+        data['revisionSelection']=shape_revisions.selection(context.scene,pose,c['meshTargets'],preferred,self.store.root) if pose!='Neutral' else ''
         data['datasetWarning']=dataset_warning
         data['canRestoreDatasetIndex']=bool(dataset_warning and self.dataset_recovery_target())
         dataset=self.dataset_manifest()
@@ -2243,7 +2299,7 @@ end try'''
         data['resumeJob']=self.current_job()
         data['sculptArchived'] = bool(jobdir and self.config.get('activeOperation') != 'rig'
                                       and job_retention.archived(self.store.root, str(jobdir)))
-        data['discardableJobs'] = ([] if self.store.read_only or self.busy() or self.native_job is not None else
+        data['discardableJobs'] = ([] if self.store.read_only or self.busy() else
                                         self.interrupted_job_options())
         options = data['discardableJobs']
         data['currentInterruptedJob'] = options[0]['id'] if options else ''
@@ -2296,8 +2352,8 @@ end try'''
                 if cmd:
                     previous = copy.deepcopy(self.store.data) if cmd['action']=='edit' else None
                     try:
-                        self.execute(context,cmd)
-                        self.command_results.append(dict(id=cmd['id'],ok=True))
+                        result=self.execute(context,cmd)
+                        self.command_results.append(dict(id=cmd['id'],ok=True,**(result if isinstance(result,dict) else {})))
                     except Exception as exc:
                         if previous is not None:
                             self.store.data = previous

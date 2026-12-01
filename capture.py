@@ -377,7 +377,7 @@ class FF_OT_capture(bpy.types.Operator):
                 # Older confirmations only stored a hash and the relative camera settings.
                 framing = plan(context, p, objects)
             fingerprint = signature(source, framing)
-            root = Path(bpy.path.abspath(p.output_root)).resolve() if p.output_root else (project_memory.default_workspace() / 'outputs')
+            root = Path(bpy.path.abspath(p.output_root)).resolve() if p.output_root else project_memory.selected_output_root()
             stamp = datetime.now(timezone.utc).strftime('%Y-%m-%d_%H-%M-%S_UTC_') + uuid4().hex[:8]
             folder = root / 'captures' / ('Neutral_' + stamp)
             folder.mkdir(parents=True)

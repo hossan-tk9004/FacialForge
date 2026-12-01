@@ -43,6 +43,8 @@ Resolve both `record` and image `path` from the directory containing `manifest.j
 
 ## Existing workspaces
 
+Choose a character in **Setting / 撮影・入力**. New workspaces start with `default`. Use **＋新規キャラ** to create a character or select an existing folder with the same name. Each character stores its work in `<workspace>/<character>/outputs`. An existing legacy `<workspace>/outputs` is opened as `default`. The default reference set is `<workspace>/ARKit-FacialReferenceSet`, and each character can select a different set.
+
 When upgrading from the old `loopcut_image_probe` add-on, disable it before enabling FacialForge. Select your existing workspace to load its settings, images, and interrupted jobs. Keep the associated working `.blend` available when resuming sculpting.
 
 If the reference set's `manifest.json` is missing, FacialForge keeps your saved image selections, approvals, notes, and weights. If the original reference folder still contains the pose records and PNGs, use **参照セットの索引を復元** (Restore reference set index). If those files are unavailable, select a reference set in Settings to resume expression image generation.

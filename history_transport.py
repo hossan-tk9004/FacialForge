@@ -13,14 +13,13 @@ def code(payload):
     if payload.get('_action')=='refresh':
         return ('import bpy,json\nfrom FacialForge import shape_revisions,core\n'+
             '_ff_request=json.loads('+repr(request)+')\n'+
-            '_ff_result=shape_revisions.refresh(bpy.context.scene,_ff_request["pose"],_ff_request["targets"],_ff_request.get("preferred",""))\n'+
+            '_ff_result=shape_revisions.refresh(bpy.context.scene,_ff_request["pose"],_ff_request["targets"],_ff_request.get("preferred",""),_ff_request.get("root"))\n'+
             '_ff_result.update(status="refreshed",pose=_ff_request["pose"],token=_ff_request["token"])\n'+
             'core.write_json(__import__("pathlib").Path(_ff_request["output"])/"refresh.json",_ff_result)\n'+
             'print('+repr(PREFIX)+'+json.dumps(_ff_result,ensure_ascii=False))')
     return ('import bpy,json\nfrom FacialForge import shape_revisions\n'+
             '_ff_request=json.loads('+repr(request)+')\n'+
-            '_ff_current=shape_revisions.refresh(bpy.context.scene,_ff_request["pose"],[o.name for o in bpy.context.scene.objects if o.type=="MESH"])\n'+
-            '_ff_request["expected"]=_ff_current["history"]\n'+
+            '_ff_request["expected"]=shape_revisions.history_plan(bpy.context.scene,_ff_request["pose"],_ff_request.get("root"))\n'+
             '_ff_result=shape_revisions.clear_history(bpy.context,**_ff_request)\n'+
             'print('+repr(PREFIX)+'+json.dumps({k:_ff_result.get(k) for k in ("status","pose","token","removed_count")},ensure_ascii=False))')
 
