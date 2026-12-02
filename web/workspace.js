@@ -402,6 +402,9 @@ function renderStatus(){
   if(characters._options!==options){characters.innerHTML=options;characters._options=options;}
   if($('newCharacter').style.display==='none')characters.value=state.config.characterName||'';
   characters.disabled=$('createCharacter').disabled=busy||!state.characters?.length;
+  const duplicate=$('duplicateCharacter');
+  duplicate.disabled=characters.disabled||!!duplicate.dataset?.pending;
+  duplicate.textContent=duplicate.dataset?.pending?'複製中…':'キャラクターを複製';
   $('characterSceneCheck').style.display=state.characterSceneConfirmed===false&&state.characters?.length?'':'none';
   $('characterSceneHint').textContent=`対象を確認してください · ${state.blendFile||'未保存の .blend'} / ${state.scene}`;
   $('confirmCharacterScene').disabled=busy;
@@ -416,7 +419,6 @@ function renderStatus(){
   $('countLabel').textContent=`${count} / ${total} 承認`;$('progressBar').style.width=(total?100*count/total:0)+'%';
   $('approvalProgress').setAttribute('aria-valuemax',total);$('approvalProgress').setAttribute('aria-valuenow',count);
   $('connectionBadge').textContent=transportOK?'● '+(state.connection?.loopcut?'Loopcut':'Blender')+'接続 / '+state.scene:'● 未接続';$('connectionBadge').classList.toggle('off',!transportOK);
-  document.querySelectorAll('.config .badge').forEach(e=>{e.textContent=e.textContent.includes('UE')?'UE撮影：未対応':state.connection?.loopcut?'Loopcut：接続済み':'Blender：接続済み';});
   $('captureLook').textContent=state.captureLook;
   renderLog();
   const usage=state.usage||{};
@@ -651,6 +653,7 @@ async function poll(){
   if(inFlight)return;inFlight=true;
   try{
     const response=await fetch('api/state');if(!response.ok)throw Error('未接続');const next=await response.json();transportOK=true;
+    applySnapshot(next);
     for(const result of next.commands||[]){
       const entry=waiting.get(result.id);
       if(!entry)continue;
@@ -658,7 +661,6 @@ async function poll(){
       if(result.ok)entry.resolve(result);
       else entry.reject(Object.assign(new Error(result.error),{logged:true}));
     }
-    applySnapshot(next);
     syncWorkspaceRecovery(next);
     syncInterruptedJobs(next);
     if(!usageRequested){usageRequested=true;rawCommand({action:'ui_ready'}).catch(notify);}
@@ -702,6 +704,15 @@ $('createCharacter').onclick=async()=>{
   }
 };
 $('confirmCharacterScene').onclick=()=>act('confirm_character_scene',{blend_file:state.blendFile,scene:state.scene});
+$('duplicateCharacter').onclick=async()=>{
+  const name=window.prompt('複製先のキャラクター名',state.config.characterName);
+  if(name===null)return;
+  const button=$('duplicateCharacter');
+  button.dataset.pending='true';
+  renderStatus();
+  try{await act('duplicate_character',{name});}
+  finally{delete button.dataset.pending;renderStatus();}
+};
 $('manualModel').addEventListener('change',()=>{
   renderModelChoices();
   const menu=$('manualEffort');

@@ -4,6 +4,7 @@ import hashlib
 import copy
 import os
 import re
+import shutil
 from pathlib import Path
 import queue
 import subprocess
@@ -19,7 +20,7 @@ import bpy
 from . import core, capture, front_preview, model_handoff, weights_core, weights_ui, native_loopcut, native_sculpt
 from . import symmetry_core, usage_status, anatomy_contract, web_state
 from . import tile_images, codex_sculpt, shape_revisions, auto_recovery, history_transport, model_symmetry, project_memory, desktop_integration, joint_skinning, quality_review, pose_preview
-from . import job_retention
+from . import character_copy, job_retention
 
 _runtime = None
 
@@ -42,6 +43,8 @@ class Runtime:
     def __init__(self, context, restore_last_project=None):
         self.window = context.window
         self.scene = context.scene.name
+        self.mesh_snapshot = None
+        self.preview_selection = None
         self.character_scene = self.scene_identity(context)
         self.character_scope = uuid4().hex
         p = context.window_manager.loopcut_image_probe
@@ -397,7 +400,7 @@ class Runtime:
         candidate.data['config']={**initial,**candidate.data['config']}
         candidate.data['config'].update(workFolder=str(folder),outputRoot=str(root),characterName=character)
         front_preview.close(self)
-        self.expression_preview.restore()
+        self.clear_expression_preview()
         previous = self.store
         self.store = candidate
         self.config['autoResumeAfterCredits']=self.config.get('autoResumeAfterCredits') is True
@@ -548,6 +551,32 @@ end try'''
         self.meshes = [dict(name=o.name, type=o.type,
                       group=o.users_collection[0].name if o.users_collection else 'Scene')
                        for o in sorted(meshes, key=lambda x:x.name)]
+
+    def sync_meshes(self, context):
+        # Compare the scene and mesh identities without evaluating their geometry.
+        snapshot = (context.scene.as_pointer(), context.scene.name, tuple(
+            (obj.as_pointer(), obj.data.as_pointer(), obj.name, tuple(c.name for c in obj.users_collection))
+            for obj in context.scene.objects if obj.type == 'MESH'))
+        if snapshot != self.mesh_snapshot:
+            if self.mesh_snapshot is not None and self.mesh_snapshot[:2] != snapshot[:2]:
+                self.character_scene = None
+            self.mesh_snapshot = snapshot
+            self.clear_expression_preview()
+            self.refresh_meshes(context)
+
+    def clear_expression_preview(self):
+        self.expression_preview.restore()
+        self.preview_selection = None
+        self.store.data.pop('expressionPreview', None)
+
+    def sync_expression_preview(self, context):
+        if not self.config.get('previewExpression') or self.busy() or front_preview.is_open(self):
+            return
+        selection = self.expression_preview.selection(context, self.store.data)
+        signature = (self.store.data['selected'], selection)
+        if signature != self.preview_selection:
+            self.store.data['expressionPreview'] = self.expression_preview.apply(context, self.store.data, selection)
+            self.preview_selection = signature
 
     def apply(self, context):
         self.scene_check(context)
@@ -1801,8 +1830,7 @@ end try'''
         if self.store.read_only and action not in ('set_work_folder', 'pick_work_folder', 'open_default_workspace', 'ui_ready'):
             raise ValueError('作業フォルダを選択してください')
         if action in ('prompt','prepare_sculpt','sculpt','prepare_sculpt_all','sculpt_all','derive_mouth_close','apply_revision','clear_shape_history','rig_start','rig_prompt','resume','mirror_shape','set_work_folder','reload_models','reload_meshes','reload_capture_meshes') and not self.busy():
-            self.expression_preview.restore()
-            self.store.data.pop('expressionPreview',None)
+            self.clear_expression_preview()
         pose = cmd.get('pose', self.store.data['selected'])
         if 'work_folder' in cmd and action in ('preview','capture','generate','generate_all','regenerate',
                 'prompt','prompt_checked','prepare_sculpt','sculpt','derive_mouth_close','prepare_sculpt_all','sculpt_all','apply_revision','clear_shape_history','reload_shapes','mirror','flip_angle','open_work_folder','reset_modeling_instructions','rig_start','rig_prompt','mirror_shape'):
@@ -1818,14 +1846,10 @@ end try'''
             self.set_credit_recovery(cmd.get('enabled'))
         elif action == 'edit':
             changes=cmd.get('config',{})
-            if not self.busy() and any(k in changes for k in ('previewExpression','meshTargets','deformPrimary')):
-                self.expression_preview.restore();self.store.data.pop('expressionPreview',None)
             self.edit(cmd)
-            if (self.config.get('previewExpression') and self.character_scene==self.scene_identity(context)
-                    and not self.busy() and not front_preview.is_open(self)
-                    and ('selected' in cmd or 'revisionSource' in cmd.get('profile',{}) or any(k in changes for k in ('previewExpression','meshTargets','deformPrimary')))):
-                self.scene_check(context)
-                self.store.data['expressionPreview']=self.expression_preview.apply(context,self.store.data)
+            if changes.get('previewExpression') is False:
+                self.clear_expression_preview()
+            self.sync_expression_preview(context)
         elif action == 'mirror_shape':
             self.idle();self.scene_check(context)
             pair=model_symmetry.pair(self.store.data['poses'],pose)
@@ -1863,6 +1887,21 @@ end try'''
                 raise ValueError('開いている .blend またはシーンが変わりました。対象を確認し直してください')
             self.refresh_meshes(context)
             self.character_scene=identity
+        elif action == 'duplicate_character':
+            self.idle()
+            if not self.config.get('workFolder'):
+                raise ValueError('作業フォルダを選択してください')
+            project = Path(self.config['workFolder']).resolve()
+            folder = character_copy.reserve_name(project, cmd.get('name'))
+            try:
+                character_copy.write(self.store, folder)
+                self.set_work_folder(context, str(project), folder.name)
+            except Exception:
+                if self.store.root != folder/'outputs':
+                    shutil.rmtree(folder)
+                raise
+            self.store.log('キャラクターを複製しました: '+folder.name)
+            return dict(duplicatedCharacter=folder.name)
         elif action in ('select_character', 'create_character'):
             folder=Path(self.config['workFolder'])
             requested=project_memory.character_name(cmd.get('name'))
@@ -2220,14 +2259,8 @@ end try'''
 
     def publish(self, context):
         core.modeling_route = self.config['executionMode']
-        if (self.config.get('previewExpression') and self.character_scene==self.scene_identity(context)
-                and not self.busy() and not front_preview.is_open(self)):
-            pose=self.store.data['selected'];targets=self.config['meshTargets']
-            preferred=self.store.data['reviews'].get(pose,{}).get('revisionSource','')
-            chosen=shape_revisions.selection(context.scene,pose,targets,preferred,self.store.root) if pose!='Neutral' else ''
-            preview=self.store.data.get('expressionPreview') or {}
-            if preview.get('pose')!=pose or preview.get('key')!=chosen or self.expression_preview.scene!=context.scene.name:
-                self.store.data['expressionPreview']=self.expression_preview.apply(context,self.store.data)
+        self.sync_meshes(context)
+        self.sync_expression_preview(context)
         dataset_warning = self.dataset_warning()
         if not dataset_warning:
             self.store.sync_mirror_approvals()
@@ -2338,6 +2371,7 @@ end try'''
         try:
             with self.context_scope():
                 context=bpy.context
+                self.sync_meshes(context)
                 try:
                     self.poll_folder_picker(context)
                 except (OSError, ValueError) as exc:
@@ -2359,6 +2393,9 @@ end try'''
                             self.store.data = previous
                         self.command_results.append(dict(id=cmd['id'],ok=False,error=str(exc)))
                         self.store.log('エラー: '+str(exc))
+                    else:
+                        if cmd['action']=='duplicate_character':
+                            self.publish(context)
                 if not self.store.read_only:
                     self.process_generation()
                     self.refresh_usage_if_due()

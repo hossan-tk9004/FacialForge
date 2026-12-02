@@ -1,7 +1,7 @@
 bl_info = {
     "name": "FacialForge",
     "author": "Facial Reference Project",
-    "version": (0, 35, 0),
+    "version": (0, 35, 2),
     "blender": (4, 2, 0),
     "location": "3D View > Sidebar > Facial Forge",
     "description": "Loopcut HTML workspace for facial references, review and weighted Shape Keys",
@@ -427,6 +427,9 @@ def restore_job_hint(*unused):
     if scene is not None and p is not None and scene.get('facial_forge_last_job'):
         p.native_sculpt_job = scene['facial_forge_last_job']
     runtime = web_workspace._runtime
+    if unused and runtime is not None:
+        runtime.mesh_snapshot = None
+        runtime.character_scene = None
     if runtime is not None and not runtime.store.read_only:
         job_retention.remove_archived_backup_scenes(runtime.store.root)
     job_retention.finish_external_symmetry_saves()
