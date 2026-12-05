@@ -11,6 +11,7 @@
 /web/*
 !/web/index.html
 !/web/workspace.js
+!/web/facialforge.ico
 !/vendor/
 /vendor/*
 !/vendor/blender-skills/

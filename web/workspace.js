@@ -31,7 +31,8 @@ $('runModel').disabled=true;
 $('sendPrompt').textContent='造形実行中の追加指示を送信';
 $('executionMode').innerHTML='<option value="loopcut" disabled>Loopcut標準Astra経路</option><option value="codex" selected>CODEXからBlenderMCP経路</option>';
 $('captureUE').disabled=true;
-$('captureUE').title='今回の更新は既存MetaHuman表情集の読み込みに対応。UE撮影は未接続です';
+$('captureUE').title='現在のUEレベルを閉じて撮影します。レベルの未保存の変更は破棄されます。';
+let reportedUEError=null;
 $('directPrompt').placeholder='Facial Forgeの造形実行中に送る追加指示。停止したジョブは「再開」を使用';
 document.querySelector('.connections').id='usagePanel';
 const usageRefresh=document.createElement('button');
@@ -96,7 +97,7 @@ $('modelFold').append(modelControls);
 const style=document.createElement('style');style.textContent=`.image{cursor:zoom-in}.neutralAdjust{flex-wrap:wrap}.weightline{grid-template-columns:58px minmax(0,1fr) 40px}select.version{width:100%;margin-top:5px;font-size:10px}.header .badge.off{color:#ff8e8e;border-color:#bb5353}button:disabled{cursor:default}#captureLook{max-width:400px}.workspace{min-height:220px}.connections{overflow:auto}#modelFold{overflow:auto}`;document.head.append(style);
 style.textContent+=`.poseItem.mirroredPose,.poseItem.mirroredPose.fullyApproved{border-color:#91d5ed;background:#203d4b}.poseItem.mirroredPose.active,.poseItem.mirroredPose.fullyApproved.active{border-color:#c5efff;background:#274c5d;box-shadow:inset 0 0 0 1px #91d5ed}.poseItem.mirroredPose small,.poseItem.mirroredPose.fullyApproved small{color:#b9e7f5}`;
 style.textContent+=`.poseCheckRow{display:flex;align-items:center;gap:6px}.poseCheckRow .poseItem{flex:1;min-width:0}.poseCheckRow input,.poseCheckSpacer{margin:0;width:15px;flex:0 0 15px}.poseItem.active,.poseItem.fullyApproved.active,.poseItem.mirroredPose.active,.poseItem.mirroredPose.fullyApproved.active{outline:3px solid #ffc45c;outline-offset:-5px}`;
-style.textContent+=`.reviewPhoto{position:relative;width:100%;aspect-ratio:1.25;background:#243348;border-radius:4px;overflow:hidden}.reviewPhoto img.image{position:absolute;inset:0;width:100%;height:100%;object-fit:contain}.imageLoadMessage{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;gap:6px;font-size:11px;color:#a9c1df}.imageLoadMessage[hidden]{display:none}#sculptBatchBar[hidden]{display:none}.referenceThumb{display:flex;align-items:center;gap:6px;font-size:10px;color:#94a8c1;margin-bottom:6px}.referenceThumb img.image{width:64px;height:64px;aspect-ratio:1;object-fit:contain}.forgeSpinner{display:inline-block;width:15px;height:15px;flex:0 0 15px;border:2px solid #435875;border-top-color:#80b9ff;border-radius:50%;animation:forgeSpin .8s linear infinite}.forgeSpinner[hidden]{display:none}@keyframes forgeSpin{to{transform:rotate(360deg)}}@media(prefers-reduced-motion:reduce){.forgeSpinner{animation-duration:2s}}`;
+style.textContent+=`.reviewPhoto{position:relative;width:100%;aspect-ratio:1.25;background:#243348;border-radius:4px;overflow:hidden}.reviewPhoto img.image,.referenceFrame img.image{position:absolute;inset:0;width:100%;height:100%;object-fit:contain}.imageLoadMessage{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;gap:6px;font-size:11px;color:#a9c1df}.imageLoadMessage[hidden]{display:none}#sculptBatchBar[hidden]{display:none}.referenceThumb{display:flex;align-items:center;gap:6px;font-size:10px;color:#94a8c1;margin-bottom:6px}.referenceFrame{position:relative;flex:0 0 64px;width:64px;height:64px;overflow:hidden;background:#243348;border-radius:4px}.referenceFrame .imageLoadMessage{flex-direction:column;gap:2px;font-size:10px;text-align:center}.forgeSpinner{display:inline-block;width:15px;height:15px;flex:0 0 15px;border:2px solid #435875;border-top-color:#80b9ff;border-radius:50%;animation:forgeSpin .8s linear infinite}.forgeSpinner[hidden]{display:none}@keyframes forgeSpin{to{transform:rotate(360deg)}}@media(prefers-reduced-motion:reduce){.forgeSpinner{animation-duration:2s}}`;
 style.textContent+=`.editTopGrid{display:grid;grid-template-columns:minmax(0,1.35fr) minmax(390px,1fr);gap:12px;align-items:stretch}.promptColumn{display:flex;flex-direction:column;gap:6px;min-width:0}.promptColumn>label{font-size:11px;color:#b4c5dd}.promptColumn #generationNote{flex:1;min-height:130px;resize:vertical;font-size:12px}.modelChoices{display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:11px}.modelChoices #modelMode{flex:1;min-width:170px}.batchColumn{display:flex;flex-direction:column;gap:5px;min-width:0}.batchRow{display:grid;grid-template-columns:minmax(140px,.9fr) minmax(220px,1.2fr);gap:8px;align-items:end}.batchRow>label{display:flex;align-items:center;gap:4px;font-size:11px;white-space:nowrap}.batchRow #batchSelect{flex:1;width:auto}.batchRow button{width:100%;font-size:12px}.batchInput{display:flex;flex-direction:column;gap:3px;font-size:11px}.batchInput input{width:100%}.optionRow{align-items:start;font-size:11px}.batchOptions{display:flex;flex-direction:column;gap:4px}.batchOptions label{display:flex;align-items:flex-start;gap:3px}.batchOptions input{flex:none}.allBatchButton{background:#a56124;border-color:#c48745}.allBatchButton:hover{background:#bd7730}.generationFooter{border-top:1px solid #33485f;margin-top:8px;padding-top:6px;flex-wrap:nowrap}.approvalSummary{flex:none;display:flex;align-items:center;gap:7px;padding:0 0 8px}.approvalSummary #countLabel{white-space:nowrap;flex:none}.approvalSummary .progress{flex:1;width:auto;max-width:none;min-width:0}.poseApproval{flex:1;min-width:0}.poseApproval .progress{width:100%;min-width:0;margin-top:5px;height:5px}.poseApproval .bar{background:#45b58c}.poseItem.fullyApproved{border-color:#45b58c;background:#14392f}.poseItem.fullyApproved.active{border-color:#69e5b4;background:#205244;box-shadow:inset 0 0 0 1px #69e5b4}.poseItem.fullyApproved small{color:#a7e5cc}.listPanel>h2,.listPanel>.toolbar{flex:none}#poseActions{margin:6px 0}body #upperStage>#editFold{flex-basis:490px!important;min-height:490px!important}@media(max-width:900px){.editTopGrid{grid-template-columns:1fr}.promptColumn #generationNote{min-height:95px}.generationFooter{flex-wrap:wrap}body #upperStage>#editFold{flex-basis:690px!important;min-height:690px!important}}@media(max-width:500px){.batchRow{grid-template-columns:1fr}.batchRow>span:empty{display:none}.optionRow>span{margin-bottom:3px}}`;
 style.textContent+=`.generationControlsFold>summary{cursor:pointer;user-select:none;font-weight:600;padding:2px 0 7px;color:#b4c5dd}.generationControlsFold:not([open])>summary{padding-bottom:2px}body #upperStage>#editFold:has(#generationControlsFold:not([open])){flex-basis:350px!important;min-height:350px!important}`;
 // Override historical :has() rules in the prototype; otherwise the upper pane shrinks to zero.
@@ -201,13 +202,33 @@ function reviewPhotoContents(url,angle){
 function initReviewPhotos(root=$('reviewAngles')){
   root.querySelectorAll('img[data-review-src]').forEach(img=>{
     if(img.dataset.imageBound)return;img.dataset.imageBound='1';
-    const frame=img.closest('.reviewPhoto'),message=frame.querySelector('.imageLoadMessage');
+    const frame=img.closest('.reviewPhoto,.referenceFrame'),message=frame.querySelector('.imageLoadMessage');
     const current=()=>img.isConnected&&frame.querySelector('img')===img;
     img.onload=()=>{if(!current())return;img.style.visibility='visible';message.hidden=true;frame.setAttribute('aria-busy','false');};
-    img.onerror=()=>{if(!current())return;img.style.visibility='hidden';message.hidden=false;message.textContent='画像を読み込めませんでした。↻で再試行';frame.setAttribute('aria-busy','false');};
+    img.onerror=()=>{if(!current())return;img.style.visibility='hidden';message.hidden=false;message.textContent=frame.dataset.referenceAngle?'読込エラー':'画像を読み込めませんでした。↻で再試行';frame.setAttribute('aria-busy','false');};
     img.src=img.dataset.reviewSrc;
     if(img.complete&&img.naturalWidth>0)img.onload();
   });
+}
+function updateReferencePhotos(){
+  const root=$('reviewAngles');
+  if(root.dataset.pose!==selected)return;
+  let changed=false;
+  root.querySelectorAll('[data-reference-angle]').forEach(frame=>{
+    const angle=frame.dataset.referenceAngle;
+    const url=state.referenceImages?.[angle];
+    const waiting=state.referenceImages===null;
+    const key=waiting?'waiting':url||'';
+    if(frame.dataset.source===key)return;
+    frame.dataset.source=key;
+    frame.setAttribute('aria-busy',String(waiting||!!url));
+    frame.innerHTML=url?reviewPhotoContents(url,'MetaHuman '+LABELS[ANGLES.indexOf(angle)]):
+      waiting?'<span class="imageLoadMessage" role="status">読み込み中</span>':
+        '<span class="imageLoadMessage">画像なし</span>';
+    initReviewPhotos(frame);
+    changed=true;
+  });
+  if(changed)initPhotos();
 }
 function updateReviewCards(){
   if($('reviewAngles').dataset.pose!==selected)return;
@@ -251,7 +272,7 @@ function reloadPoseImages(){
   for(const img of images){
     const source=img.getAttribute('src');if(!source)continue;
     const url=new URL(source,document.baseURI);url.searchParams.set('ff_reload',stamp);
-    const frame=img.closest('.reviewPhoto');
+    const frame=img.closest('.reviewPhoto,.referenceFrame');
     if(frame){frame.innerHTML=reviewPhotoContents(url.href,img.alt);frame.setAttribute('aria-busy','true');initReviewPhotos(frame);initPhotos();continue;}
     img.src=url.href;
     if(img.dataset.full)img.dataset.full=url.href;
@@ -269,7 +290,7 @@ function changeProfile(mutate){
 let pendingPoseSelection=null;
 function clearPoseSnapshot(data){
   data.shapeOptions=[];data.revisionSelection='';data.historyShapeCount=0;
-  data.referenceImages={};data.mouthClose=null;data.fixedMirrorAvailable={ready:false,source:null};
+  data.referenceImages=null;data.mouthClose=null;data.fixedMirrorAvailable={ready:false,source:null};
 }
 async function selectPose(pose){
   // Flush captures the old pose's draft synchronously; queued saves retain their order.
@@ -325,8 +346,8 @@ function renderShapeOptions(){
   menu.value=selectedKey;
 }
 function renderDetail(){
-  const profile=currentProfile();const key=JSON.stringify([selected,profile,state.neutralImages,state.referenceImages,state.busy,state.shapeOptions,state.revisionSelection,state.mouthClose]);
-  if(key===lastDetail)return;lastDetail=key;
+  const profile=currentProfile();const key=JSON.stringify([selected,profile,state.neutralImages,state.busy,state.shapeOptions,state.revisionSelection,state.mouthClose]);
+  if(key===lastDetail){updateReferencePhotos();return;}lastDetail=key;
   $('neutralSection').style.display=selected==='Neutral'?'':'none';
   $('reviewSection').style.display=selected==='Neutral'?'none':'';
   $('weightsSection').style.display=selected==='Neutral'?'none':'';
@@ -342,7 +363,7 @@ function renderDetail(){
       const row=profile.views[a], version=row.versions.find(v=>v.id===row.selected);
       const opposite=OPPOSITE[a], sourceRow=opposite?profile.views[opposite]:null;
       const sourceVersion=sourceRow?.versions.find(v=>v.id===sourceRow.selected);
-      return `<div class="angle ${esc(row.status)}" data-review-angle="${a}"><div class="angleHead"><b>${LABELS[i]}</b><span data-review-status>${row.status==='approved'?(row.approval_inheritance?'✓ 連動承認':'✓ 承認'):row.status==='feedback'?'要修正':'未承認'}</span></div><div class="referenceThumb">${state.referenceImages?.[a]?photo(state.referenceImages[a],"MetaHuman "+LABELS[i])+'<span>MetaHuman<br>クリックで拡大</span>':''}</div>${reviewPhoto(version?.url,a)}<select class="version" data-version="${a}"><option value="">画像の履歴</option>${row.versions.map((v,n)=>`<option value="${esc(v.id)}" ${v.id===row.selected?'selected':''}>版 ${n+1}${v.operation==='opposite_angle_flip'?'（反対側から反転）':v.mirrored?'（反転）':''} / ${esc(v.created||'')}</option>`).join('')}</select><textarea data-feedback="${a}" placeholder="角度別Feedback">${esc(row.feedback)}</textarea><div class="twobuttons"><button data-regen="${a}" class="warn">個別再生成</button>${opposite?`<button data-flip-angle="${a}" title="同じ表情の${LABELS[ANGLES.indexOf(opposite)]}画像を左右反転して、このアングルの新しい版として採用します" ${state.busy||!sourceVersion?.url?'disabled':''}>反対側から反転</button>`:`<button data-approve="${a}" class="ok">承認</button>`}</div>${opposite?`<div class="twobuttons"><button data-approve="${a}" class="ok">承認</button></div>`:''}</div>`;
+      return `<div class="angle ${esc(row.status)}" data-review-angle="${a}"><div class="angleHead"><b>${LABELS[i]}</b><span data-review-status>${row.status==='approved'?(row.approval_inheritance?'✓ 連動承認':'✓ 承認'):row.status==='feedback'?'要修正':'未承認'}</span></div><div class="referenceThumb"><div class="referenceFrame" data-reference-angle="${a}"></div></div>${reviewPhoto(version?.url,a)}<select class="version" data-version="${a}"><option value="">画像の履歴</option>${row.versions.map((v,n)=>`<option value="${esc(v.id)}" ${v.id===row.selected?'selected':''}>版 ${n+1}${v.operation==='opposite_angle_flip'?'（反対側から反転）':v.mirrored?'（反転）':''} / ${esc(v.created||'')}</option>`).join('')}</select><textarea data-feedback="${a}" placeholder="角度別Feedback">${esc(row.feedback)}</textarea><div class="twobuttons"><button data-regen="${a}" class="warn">個別再生成</button>${opposite?`<button data-flip-angle="${a}" title="同じ表情の${LABELS[ANGLES.indexOf(opposite)]}画像を左右反転して、このアングルの新しい版として採用します" ${state.busy||!sourceVersion?.url?'disabled':''}>反対側から反転</button>`:`<button data-approve="${a}" class="ok">承認</button>`}</div>${opposite?`<div class="twobuttons"><button data-approve="${a}" class="ok">承認</button></div>`:''}</div>`;
     }).join('');
     $('weightAngles').innerHTML=ANGLES.map((a,i)=>{
       const row=profile.views[a];return `<div class="angle"><b>${LABELS[i]}</b><div class="weightline"><span>ウエイト</span><input type="range" min="0" max="100" data-weight="${a}:weight" value="${row.priority}"><input type="number" min="0" max="100" data-weight="${a}:weight" value="${row.priority}"></div><textarea data-memo="${a}" placeholder="角度別造形メモ">${esc(row.memo)}</textarea></div>`;
@@ -361,7 +382,7 @@ function renderDetail(){
   }
   $('reviewAngles').dataset.pose=selected;
   $('reviewAngles').querySelectorAll('[data-review-angle]').forEach(card=>card.querySelector('.reviewPhoto').dataset.version=profile.views[card.dataset.reviewAngle].selected);
-  initReviewPhotos();initPhotos();
+  initReviewPhotos();updateReferencePhotos();initPhotos();
   renderStatus();
 }
 function renderMeshes(){
@@ -408,6 +429,15 @@ function renderStatus(){
   $('characterSceneCheck').style.display=state.characterSceneConfirmed===false&&state.characters?.length?'':'none';
   $('characterSceneHint').textContent=`対象を確認してください · ${state.blendFile||'未保存の .blend'} / ${state.scene}`;
   $('confirmCharacterScene').disabled=busy;
+  const ue=state.ueCapture, ueButton=$('captureUE');
+  ueButton.disabled=busy||!state.config.workFolder||state.projectStatus?.status==='missing';
+  ueButton.textContent=ue?.status==='running'?`UE撮影中 ${ue.completed}/${ue.total}`:
+    ue?.status==='connecting'?'UEへ接続中…':ue?.status==='awaiting_selection'?'MetaHuman選択待ち':
+    ue?.status==='validating'?'撮影結果を確認中…':'新しく生成（UE）';
+  if(ue?.status==='failed'&&reportedUEError!==ue.id){
+    reportedUEError=ue.id;
+    window.alert(ue.error);
+  }
   $('datasetWarning').hidden=!state.datasetWarning;
   if($('datasetWarning').textContent!==(state.datasetWarning||''))$('datasetWarning').textContent=state.datasetWarning||'';
   $('restoreDatasetIndex').hidden=!state.canRestoreDatasetIndex;
@@ -447,7 +477,6 @@ function renderStatus(){
   $('sculptRightToLeft').checked=state.config.sculptSymmetryDirection==='RIGHT_TO_LEFT';
   $('useBlenderSkill').checked=state.config.useBlenderSkill!==false;$('useBlenderSkill').disabled=busy;
   $('previewExpression').checked=!!state.config.previewExpression;$('previewExpression').disabled=busy;
-  $('expressionPreviewHint').textContent=state.config.previewExpression&&state.expressionPreview?.pose===selected?(state.expressionPreview.status==='missing'?'未作成のためプレビューなし':state.expressionPreview.key||'Neutral'):'';
   for(const id of ['sculptSymmetry','sculptLeftToRight','sculptRightToLeft','poseSculptSymmetry'])$(id).disabled=busy;
   $('poseSculptSymmetryLabel').hidden=!hasPair;
   const mirrorSource=state.sculptSymmetryTargets?.[selected],mirrored=!!mirrorSource;
@@ -527,7 +556,8 @@ function renderStatus(){
   const waitingCredits=recoveryEnabled&&['checking','waiting'].includes(recovery?.status);
   const batchCanContinue=['stopped','interrupted'].includes(state.sculptBatch?.status)&&!state.sculptBatch.current;
   const routeUnavailable=mode==='loopcut'?!nativeAvailable:!state.connection?.codex;
-  $('stopJob').disabled=(!state.busy&&!waitingCredits)||historyClearing||!!pendingMirror||(mirrorProgress&&progress.status==='running');
+  $('stopJob').disabled=(!state.busy&&!waitingCredits)||historyClearing||!!pendingMirror||
+    (mirrorProgress&&progress.status==='running')||['connecting','running','validating'].includes(ue?.status);
   $('resume').disabled=busy||routeUnavailable||!state.currentInterruptedJob;
   $('resumeSculptBatch').hidden=!batchCanContinue;
   $('resumeSculptBatch').disabled=busy||routeUnavailable;
@@ -638,7 +668,7 @@ function applySnapshot(next){
   const focus=document.activeElement;const editing=focus&&['INPUT','TEXTAREA','SELECT'].includes(focus.tagName);
   selected=state.selected;
   renderShapeOptions();renderStatus();renderList();updateReviewCards();renderMeshes();
-  if(editing||Object.keys(draft).length||profileDraft)return;
+  if(editing||Object.keys(draft).length||profileDraft){updateReferencePhotos();return;}
   for(const key of ['workFolder','datasetPath','neutralPath','generationNote','overallMemo','modelMode','manualModel','manualEffort','captureForward','executionMode'])$(key).value=key==='workFolder'?(workFolderDraft??(state.projectStatus?.status==='missing'?'':state.config.workFolder||'')):state.config[key]??'';
   $('symmetryMode').checked=!!state.config.symmetry;
   $('tileGeneration').checked=state.config.tileGeneration!==false;
@@ -663,6 +693,7 @@ async function poll(){
     }
     syncWorkspaceRecovery(next);
     syncInterruptedJobs(next);
+    syncUeMetahumanDialog(next.ueCapture);
     if(!usageRequested){usageRequested=true;rawCommand({action:'ui_ready'}).catch(notify);}
   }catch(e){transportOK=false;renderSculptStatus(null);$('connectionBadge').textContent='● Blender未接続 — アドオンから開き直してください';$('connectionBadge').classList.add('off');}
   finally{inFlight=false;}
@@ -753,6 +784,46 @@ async function reloadMeshes(){
 }
 for(const id of ['reloadMeshes','reloadCaptureMeshes'])$(id).onclick=reloadMeshes;
 $('loadDataset').onclick=()=>act('reload');
+$('captureUE').onclick=()=>act('capture_ue');
+function syncUeMetahumanDialog(capture){
+  const dialog=$('ueMetahumanDialog'), choice=$('ueMetahumanChoice');
+  if(capture?.status!=='awaiting_selection'){
+    if(dialog.open)dialog.close();
+    return;
+  }
+  if(dialog.dataset.job!==capture.id){
+    dialog.dataset.job=capture.id;
+    const options=capture.candidates.map(item=>{
+      const label=capture.candidates.filter(other=>other.name===item.name).length>1
+        ? `${item.name} · ${item.id}`:item.name;
+      return new Option(label,item.id);
+    });
+    choice.replaceChildren(new Option('撮影対象を選択',''),...options);
+  }
+  $('startUeMetahuman').disabled=!choice.value;
+  if(!dialog.open)dialog.showModal();
+}
+async function submitUeMetahuman(action){
+  const capture=state?.ueCapture;
+  const dialog=$('ueMetahumanDialog'), choice=$('ueMetahumanChoice');
+  if(capture?.status!=='awaiting_selection'||dialog.dataset.pending)return;
+  dialog.dataset.pending='true';
+  $('startUeMetahuman').disabled=$('cancelUeMetahuman').disabled=choice.disabled=true;
+  try{await rawCommand({action,job:capture.id,candidate:choice.value});}
+  catch(e){notify(e);}
+  finally{
+    delete dialog.dataset.pending;
+    $('startUeMetahuman').disabled=!choice.value;
+    $('cancelUeMetahuman').disabled=choice.disabled=false;
+  }
+}
+$('ueMetahumanChoice').onchange=()=>{$('startUeMetahuman').disabled=!$('ueMetahumanChoice').value;};
+$('startUeMetahuman').onclick=()=>submitUeMetahuman('choose_ue_metahuman');
+$('cancelUeMetahuman').onclick=()=>submitUeMetahuman('cancel_ue_selection');
+$('ueMetahumanDialog').oncancel=event=>{
+  event.preventDefault();
+  submitUeMetahuman('cancel_ue_selection');
+};
 $('restoreDatasetIndex').onclick=()=>act('restore_dataset_index');
 $('loadNeutral').onclick=()=>act('neutral_import');
 $('neutralCaptureDetail').onclick=()=>act('capture');

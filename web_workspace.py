@@ -20,7 +20,7 @@ import bpy
 from . import core, capture, front_preview, model_handoff, weights_core, weights_ui, native_loopcut, native_sculpt
 from . import symmetry_core, usage_status, anatomy_contract, web_state
 from . import tile_images, codex_sculpt, shape_revisions, auto_recovery, history_transport, model_symmetry, project_memory, desktop_integration, joint_skinning, quality_review, pose_preview
-from . import character_copy, job_retention
+from . import character_copy, job_retention, ue_capture
 
 _runtime = None
 
@@ -85,6 +85,8 @@ class Runtime:
                 captureTargets=[],meshTargets=[],capturePrimary='',deformPrimary='',overallMemo='',generationNote='')
         self.transport = web_state.Transport(Path(__file__).with_name('web'))
         self.probe = self.thread = self.current = None
+        self.ue_job = None
+        self.ue_progress = None
         self.tile_inputs = None
         self.pending = []
         self.native_job = None
@@ -160,7 +162,7 @@ class Runtime:
         return self.store.data['config']
 
     def busy(self):
-        return bool(self.native_job or self.rig_job or self.history_clear_job or self.thread or self.pending or native_loopcut.active() or codex_sculpt.active() or addon().settings().running or (self.store.data.get('sculptBatch') or {}).get('status') in ('running','stopping'))
+        return bool(self.ue_job or self.native_job or self.rig_job or self.history_clear_job or self.thread or self.pending or native_loopcut.active() or codex_sculpt.active() or addon().settings().running or (self.store.data.get('sculptBatch') or {}).get('status') in ('running','stopping'))
 
     def idle(self):
         native_busy=False
@@ -283,6 +285,26 @@ class Runtime:
         if self.store.data['selected'] not in ['Neutral'] + poses:
             self.store.data['selected'] = 'Neutral'
         self.config.setdefault('sculptMirrorPoses',model_symmetry.flags(self.store.data))
+
+    def poll_ue_capture(self):
+        job = self.ue_job
+        if job is None or job.thread.is_alive() or job.progress['status'] == 'awaiting_selection':
+            return
+        self.ue_job = None
+        self.ue_progress = job.progress
+        if job.error:
+            self.store.log('UE撮影: '+job.error)
+            return
+        previous = copy.deepcopy(self.store.data)
+        try:
+            self.config['datasetPath'] = str(job.folder)
+            self.load_dataset()
+            self.store.log(f'UEの{len(job.poses)}ポーズを撮影・読み込みしました: {job.folder}')
+            self.store.save()
+        except Exception as exc:
+            self.store.data = previous
+            self.ue_progress = {**job.progress, 'status':'failed', 'error':str(exc)}
+            self.store.log('UE表情セットの読み込み: '+str(exc))
 
     def import_history(self):
         """No generation: import saved versions bound to the current Neutral folder only."""
@@ -1945,6 +1967,22 @@ end try'''
             self.store.log('このLoopcutの対象一覧と保存済み画像を再読み込み')
         elif action == 'restore_dataset_index':
             self.restore_dataset_index()
+        elif action == 'capture_ue':
+            self.idle()
+            if not self.config.get('workFolder'):
+                raise ValueError('作業フォルダを選択してください')
+            self.ue_job = ue_capture.Job(self.config['workFolder'])
+            self.ue_progress = None
+            self.ue_job.thread.start()
+        elif action in ('choose_ue_metahuman', 'cancel_ue_selection'):
+            job = self.ue_job
+            if (job is None or cmd.get('job') != job.token or
+                    job.progress['status'] != 'awaiting_selection'):
+                raise ValueError('MetaHumanの選択待ちの撮影がありません')
+            if action == 'choose_ue_metahuman':
+                job.select(cmd.get('candidate'))
+            else:
+                self.ue_job = None
         elif action == 'neutral_import':
             self.idle()
             for a in web_state.ANGLES:
@@ -2217,6 +2255,8 @@ end try'''
                 self.store.data['creditRecovery']=dict(status='running',job=str(folder),message='手動で再開しました')
             self.store.log('保存済み造形ジョブを再開: '+resumed_pose)
         elif action == 'stop':
+            if self.ue_job:
+                raise ValueError('UE撮影の完了を待ってください')
             if self.history_clear_job:raise ValueError('履歴クリアは完了までお待ちください')
             self.set_credit_recovery(False)
             batch=self.store.data.get('sculptBatch')
@@ -2278,6 +2318,7 @@ end try'''
                                    for a in web_state.ANGLES if self.neutral_exists(a)},
                     commands=self.command_results[-20:])
         p=addon().settings()
+        data['ueCapture'] = self.ue_job.progress if self.ue_job else self.ue_progress
         data['captureLook']=('テクスチャON' if c.get('captureTextures',True) else 'テクスチャOFF')+' / '+capture.LIGHTING_LABELS.get(c.get('captureLighting'), 'フラットライト')
         data['frontPreviewOpen'] = front_preview.is_open(self)
         folder=c.get('workFolder','')
@@ -2397,6 +2438,7 @@ end try'''
                         if cmd['action']=='duplicate_character':
                             self.publish(context)
                 if not self.store.read_only:
+                    self.poll_ue_capture()
                     self.process_generation()
                     self.refresh_usage_if_due()
                     self.refresh_model_catalogs()
@@ -2444,8 +2486,13 @@ def open_window(url):
     for relative in ('Microsoft/Edge/Application/msedge.exe','Google/Chrome/Application/chrome.exe'):
         for base in (os.environ.get('PROGRAMFILES(X86)'),os.environ.get('PROGRAMFILES'),os.environ.get('LOCALAPPDATA')):
             if base and (Path(base)/relative).is_file():
+                if os.name=='nt':
+                    from . import taskbar_win32
+                    before=taskbar_win32.browser_windows()
                 subprocess.Popen([str(Path(base)/relative),'--app='+url,'--new-window','--window-size=1600,1000'],
                                  creationflags=subprocess.CREATE_NO_WINDOW if os.name=='nt' else 0)
+                if os.name=='nt':
+                    taskbar_win32.apply_to_new_window(before,Path(__file__).parent/'web'/'facialforge.ico')
                 return
     webbrowser.open(url,new=1)
 

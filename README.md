@@ -23,6 +23,10 @@ Loopcut sculpting uses its configured connection. Automated sculpting from stand
 
 FacialForge detects the local Codex executable when the workspace opens. If you install Codex while the workspace is open, use **再検出** (Detect again) in **Setting / 撮影・入力**.
 
+## Capture a MetaHuman reference set
+
+In Unreal Engine 5.9, import your MetaHumans and enable the standard MCP Python and Scene Capture tools. FacialForge reads the local HTTP endpoint from the `unreal-mcp` entry in your Codex MCP settings. Click **新しく生成（UE）** in **Setting / 撮影・入力** to start capture. If several MetaHumans are available, select the character to capture. FacialForge closes the current level and discards its unsaved changes. After capture, it reopens the last saved version of that level or opens a new blank level if the original was untitled. The 270 images go into a separate reference set in the workspace, which becomes active for the selected character after validation.
+
 ## Reference set format
 
 Keep the source reference set in a separate folder from your target character's Neutral captures. Put `manifest.json` at the root of the reference set. It lists one `Neutral` pose and each expression you want to generate. Here is a manifest with one expression.
