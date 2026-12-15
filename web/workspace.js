@@ -11,6 +11,7 @@ const checkedExpressions = new Set();
 let creditRecoveryPending=null,historyClearPending=false;
 let meshReloadPending=false;
 const pendingVersions=new Map();let versionRequestSerial=0;
+const pendingButtons=new Map();
 let lastTop='', inFlight=false, editsInFlight=0, usageRequested=false, workFolderDraft=null, pendingMirror=null;
 const clientNotices=[];
 let generationFoldProject=null;
@@ -376,9 +377,14 @@ function renderDetail(){
       document.querySelectorAll('[data-weight]').forEach(other=>{if(other.dataset.weight===e.dataset.weight)other.value=value;});
       changeProfile(p=>Object.assign(p.views[a],{weight:value,priority:value,strictness:value}));
     });
-    document.querySelectorAll('[data-regen]').forEach(e=>e.onclick=()=>act('regenerate',{angles:[e.dataset.regen]}));
-    document.querySelectorAll('[data-flip-angle]').forEach(e=>e.onclick=()=>act('flip_angle',{angle:e.dataset.flipAngle}));
-    document.querySelectorAll('[data-approve]').forEach(e=>e.onclick=()=>act('approve',{angles:[e.dataset.approve]}));
+    for(const [field, action] of [['regen','regenerate'],['flipAngle','flip_angle'],['approve','approve']]){
+      const attribute=field==='flipAngle'?'flip-angle':field;
+      document.querySelectorAll(`[data-${attribute}]`).forEach(button=>{
+        const angle=button.dataset[field];
+        button.onclick=()=>act(action,field==='flipAngle'?{angle}:{angles:[angle]});
+        addButtonFeedback(button,`${action}:${selected}:${angle}`);
+      });
+    }
   }
   $('reviewAngles').dataset.pose=selected;
   $('reviewAngles').querySelectorAll('[data-review-angle]').forEach(card=>card.querySelector('.reviewPhoto').dataset.version=profile.views[card.dataset.reviewAngle].selected);
@@ -423,9 +429,7 @@ function renderStatus(){
   if(characters._options!==options){characters.innerHTML=options;characters._options=options;}
   if($('newCharacter').style.display==='none')characters.value=state.config.characterName||'';
   characters.disabled=$('createCharacter').disabled=busy||!state.characters?.length;
-  const duplicate=$('duplicateCharacter');
-  duplicate.disabled=characters.disabled||!!duplicate.dataset?.pending;
-  duplicate.textContent=duplicate.dataset?.pending?'複製中…':'キャラクターを複製';
+  $('duplicateCharacter').disabled=characters.disabled;
   $('characterSceneCheck').style.display=state.characterSceneConfirmed===false&&state.characters?.length?'':'none';
   $('characterSceneHint').textContent=`対象を確認してください · ${state.blendFile||'未保存の .blend'} / ${state.scene}`;
   $('confirmCharacterScene').disabled=busy;
@@ -463,7 +467,6 @@ function renderStatus(){
   $('neutralCaptureDetail').title=state.frontPreviewOpen?'Blenderで構図を確定するか、正面プレビューを閉じてください':'';
   for(const id of ['reloadMeshes','reloadCaptureMeshes']){
     $(id).disabled=busy||meshReloadPending;
-    $(id).textContent=meshReloadPending?'読み込み中…':'再読み込み';
   }
   $('manualModel').disabled=$('manualEffort').disabled=busy||state.config.modelMode==='AUTO';
   $('imageModelMode').disabled=busy;
@@ -726,8 +729,8 @@ function syncWorkspaceRecovery(snapshot){
   recoveryRequired=required;
 }
 workspaceRecoveryButton.onclick=()=>$('workspaceRecovery').showModal();
-$('recoverPickFolder').onclick=()=>{ $('workspaceRecoveryError').textContent=''; act('pick_work_folder'); };
-$('recoverDefaultFolder').onclick=()=>{ $('workspaceRecoveryError').textContent=''; act('open_default_workspace'); };
+$('recoverPickFolder').onclick=()=>{ $('workspaceRecoveryError').textContent=''; return act('pick_work_folder'); };
+$('recoverDefaultFolder').onclick=()=>{ $('workspaceRecoveryError').textContent=''; return act('open_default_workspace'); };
 for(const key of ['datasetPath','neutralPath','generationNote','overallMemo','deformPrimary','captureForward','executionMode'])$(key).addEventListener('change',()=>configEdit(key,$(key).value));
 $('characterName').onchange=async()=>{
   const name=$('characterName').value;
@@ -746,11 +749,7 @@ $('confirmCharacterScene').onclick=()=>act('confirm_character_scene',{blend_file
 $('duplicateCharacter').onclick=async()=>{
   const name=window.prompt('複製先のキャラクター名',state.config.characterName);
   if(name===null)return;
-  const button=$('duplicateCharacter');
-  button.dataset.pending='true';
-  renderStatus();
-  try{await act('duplicate_character',{name});}
-  finally{delete button.dataset.pending;renderStatus();}
+  await act('duplicate_character',{name});
 };
 for(const [mode,model,effort,preferred] of [
   ['imageModelMode','imageManualModel','imageManualEffort','medium'],
@@ -844,7 +843,7 @@ $('startUeMetahuman').onclick=()=>submitUeMetahuman('choose_ue_metahuman');
 $('cancelUeMetahuman').onclick=()=>submitUeMetahuman('cancel_ue_selection');
 $('ueMetahumanDialog').oncancel=event=>{
   event.preventDefault();
-  submitUeMetahuman('cancel_ue_selection');
+  if(!pendingButtons.has('startUeMetahuman'))$('cancelUeMetahuman').onclick(event);
 };
 $('restoreDatasetIndex').onclick=()=>act('restore_dataset_index');
 $('loadNeutral').onclick=()=>act('neutral_import');
@@ -976,3 +975,63 @@ $('workFolder').onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();$('workFold
 $('pickWorkFolder').onclick=()=>act('pick_work_folder');
 $('openWorkFolder').onclick=()=>act('open_work_folder');
 $('resetModelingInstructions').onclick=()=>act('reset_modeling_instructions');
+
+function afterButtonPaint(){
+  return new Promise(resolve=>{
+    const fallback=setTimeout(resolve,100);
+    requestAnimationFrame(()=>requestAnimationFrame(()=>{
+      clearTimeout(fallback);
+      resolve();
+    }));
+  });
+}
+function markButtonPending(button, pending){
+  pending.add(button);
+  button.setAttribute('aria-busy','true');
+  button.setAttribute('aria-disabled','true');
+  button.classList.add('forgeButtonPending');
+}
+function addButtonFeedback(button,key){
+  const handler=button.onclick;
+  const existing=pendingButtons.get(key);
+  if(existing)markButtonPending(button,existing);
+  button.onclick=async function(event){
+    if(button.disabled||pendingButtons.has(key))return;
+    const pending=new Set();
+    pendingButtons.set(key,pending);
+    markButtonPending(button,pending);
+    try{
+      await afterButtonPaint();
+      await handler.call(button,event);
+    }catch(error){
+      notify(error);
+    }finally{
+      for(const item of pending){
+        item.classList.remove('forgeButtonPending');
+        item.removeAttribute('aria-busy');
+        item.removeAttribute('aria-disabled');
+      }
+      pendingButtons.delete(key);
+    }
+  };
+}
+
+style.textContent+=`
+.forgeButtonPending{position:relative;color:transparent!important;cursor:wait}
+.forgeButtonPending::after{content:'';position:absolute;top:50%;left:50%;width:14px;height:14px;margin:-7px;box-sizing:border-box;border:2px solid #6d8aaa;border-top-color:#eaf2ff;border-radius:50%;animation:forgeSpin .8s linear infinite}
+@media(prefers-reduced-motion:reduce){.forgeButtonPending::after{animation-duration:2s}}
+`;
+for(const ids of [
+  ['recoverPickFolder','pickWorkFolder'],['recoverDefaultFolder'],['openWorkFolder'],['createCharacter'],
+  ['confirmCharacterScene'],['duplicateCharacter'],['reloadMeshes','reloadCaptureMeshes'],
+  ['loadDataset'],['captureUE'],['startUeMetahuman','cancelUeMetahuman'],['restoreDatasetIndex'],
+  ['loadNeutral'],['neutralCaptureDetail'],['neutralPreview'],['autoCodex'],['copyOppositeSettings'],
+  ['simulateBatch','runSelectedBatches','runAllBatches','generatePose','generatePoseAll','regenAll'],
+  ['approveAll'],['mirrorPose'],['makePrompt','makePosePrompt'],['makeCheckedPrompt'],
+  ['runModel','runCheckedModel','runPoseModel','reviseShape','rebuildShape'],
+  ['runRigEyes','runRigJaw'],['promptRigEyes','promptRigJaw'],['mirrorShape'],['applyRevision'],
+  ['clearShapeHistory','reloadShapeKeys'],['resume','resumeSculptBatch'],
+  ['discardJob','discardAllJobs'],['stopJob'],['usageRefresh'],['sendPrompt'],['resetModelingInstructions'],
+]){
+  for(const id of ids)addButtonFeedback($(id),ids[0]);
+}
