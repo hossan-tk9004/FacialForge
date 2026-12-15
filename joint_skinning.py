@@ -189,9 +189,10 @@ def prepare_export(context,folder):
 
 
 def export(context,store,kind):
-    manifest=collect(context,store,kind);folder=store.root/'joint-skinning'/uuid4().hex;folder.mkdir(parents=True)
+    manifest=collect(context,store,kind)
     mode=store.data['config']['executionMode']
     config=store.data['config'];model,effort=core.choose_model(config['modelMode'],'MODEL_EDIT',config['manualModel'],config['manualEffort'])
+    folder=store.root/'joint-skinning'/uuid4().hex;folder.mkdir(parents=True)
     manifest.update(requested_model=model,requested_effort=effort)
     manifest.update(job_folder=str(folder.resolve()),execution_route='codex_blender_mcp' if mode=='codex' else 'loopcut')
     manifest['attachment_views']=attachment_views(manifest,folder)
@@ -226,7 +227,7 @@ def start(context,p,store,kind):
         manifest['codex_nonce']=uuid4().hex
         context.scene[codex_sculpt.MARKER]=manifest['codex_nonce'];core.write_json(folder/'rig.json',manifest)
         return codex_sculpt.dispatch(p,folder,manifest)
-    model,effort=core.choose_model(p.model_mode,'MODEL_EDIT',p.manual_model,p.manual_effort)
+    model,effort=manifest['requested_model'],manifest['requested_effort']
     images=[view['image'] for view in manifest['attachment_views'].values()]
     return native_loopcut.dispatch(context,p,folder,manifest['before'],prompt(manifest),model,effort,sculpt=manifest,images=images)
 

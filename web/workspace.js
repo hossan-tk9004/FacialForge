@@ -468,6 +468,12 @@ function renderStatus(){
   $('manualModel').disabled=$('manualEffort').disabled=busy||state.config.modelMode==='AUTO';
   $('imageModelMode').disabled=busy;
   $('imageManualModel').disabled=$('imageManualEffort').disabled=busy||state.config.imageModelMode==='AUTO';
+  const imageModelError=state.modelSelectionErrors?.REFERENCE_IMAGE;
+  document.querySelectorAll('[data-regen]').forEach(button=>{button.disabled=busy||!!imageModelError;});
+  if(imageModelError){
+    for(const id of ['generatePose','generatePoseAll','regenAll','simulateBatch','runSelectedBatches','runAllBatches'])$(id).disabled=true;
+    if(!progress)$('generationLabel').textContent=imageModelError;
+  }
   const currentPose=state.selected, counterpart=currentPose.endsWith('Left')?currentPose.slice(0,-4)+'Right':currentPose.endsWith('Right')?currentPose.slice(0,-5)+'Left':'';
   $('copyOppositeSettings').disabled=busy||!state.poses.includes(counterpart);
   $('copyOppositeSettings').title=counterpart&&state.poses.includes(counterpart)?counterpart+'から優先度・厳密さ・造形メモをコピー（左右アングルを交換）':'左右に対のある表情で使用できます';
@@ -491,7 +497,7 @@ function renderStatus(){
   const mode=state.config.executionMode;
   const routeLabel=mode==='codex'?'CODEXからBlenderMCP経路':'Loopcut標準Astra経路';
   $('poseExecutionRoute').textContent='実行先：'+routeLabel;
-  const startReason=busy?'別の処理を実行中です':mode==='loopcut'&&!nativeAvailable?'通常のBlenderではLoopcut経路を利用できません。':mode==='codex'&&!state.connection?.codex?'Codex実行ファイルを指定してください。':'';
+  const startReason=busy?'別の処理を実行中です':mode==='loopcut'&&!nativeAvailable?'通常のBlenderではLoopcut経路を利用できません。':mode==='codex'&&!state.connection?.codex?'Codex実行ファイルを指定してください。':state.modelSelectionErrors?.MODEL_EDIT||'';
   $('runModel').disabled=!!startReason;
   $('runModel').title=startReason||'承認画像・重み・対象を点検して'+routeLabel+'で造形';
   updateCheckedActions();
@@ -594,34 +600,26 @@ function renderSculptStatus(snapshot){
   $('sculptBatchSpinner').hidden=!(runningBatch||job||snapshot?.rigBusy);
 }
 function renderModelChoices(){
-  renderModelChoice('REFERENCE_IMAGE','codex','imageModelMode','imageManualModel','imageManualEffort');
-  renderModelChoice('MODEL_EDIT',state.config.executionMode,'modelMode','manualModel','manualEffort');
-}
-function modelChoices(stage,route){
-  const catalogs=state.modelCatalogs||{};
-  const choices=new Map();
-  const routes=stage==='MODEL_EDIT'&&route==='loopcut'?['codex','loopcut']:[route];
-  for(const source of routes){
-    for(const row of catalogs[source]||[])choices.set(row.model,{...row,route:source});
-  }
-  return choices;
+  const source=state.modelCatalogSource;
+  renderModelChoice('REFERENCE_IMAGE',source,'imageModelMode','imageManualModel','imageManualEffort');
+  renderModelChoice('MODEL_EDIT',source,'modelMode','manualModel','manualEffort');
 }
 function renderModelChoice(stage,route,modeKey,modelKey,effortKey){
   const config=state.config;
-  const choices=modelChoices(stage,route);
+  const rows=state.modelCatalogs?.[route]||[];
+  const automatic=config[modeKey]!=='MANUAL';
+  const auto=state.automaticModels?.[stage];
   const menu=$(modelKey);
-  const selectedModel=config[modelKey]||'';
-  const statuses=state.modelCatalogStatus||{};
-  const loading=statuses[route]==='loading'||(stage==='MODEL_EDIT'&&statuses.codex==='loading');
-  const placeholder=loading?'モデル一覧を取得中…':choices.size?'現在の一覧に未掲載':'モデル一覧を取得できません';
-  const options=[...choices.values()].map(row=>{
-    const source=stage==='MODEL_EDIT'?` · ${row.route==='codex'?'Codex':'Loopcut'}`:'';
-    return `<option value="${esc(row.model)}">${esc(row.displayName+source)}</option>`;
-  });
-  const entry=choices.get(selectedModel);
+  const selectedModel=(automatic?auto?.[0]:config[modelKey])||'';
+  const loading=state.modelCatalogStatus?.[route]==='loading';
+  const issue=loading?'モデル一覧を取得中…':state.modelSelectionErrors?.[stage];
+  const placeholder=loading?'モデル一覧を取得中…':rows.length?'利用可能な設定を選択':'モデル一覧を取得できません';
+  const options=rows.map(row=>`<option value="${esc(row.model)}">${esc(row.displayName)}</option>`);
+  const entry=rows.find(row=>row.model===selectedModel);
   if(!entry){
     options.unshift(`<option value="${esc(selectedModel)}" disabled>${esc(selectedModel?selectedModel+'（'+placeholder+'）':placeholder)}</option>`);
   }
+  menu.title=issue||'';
   const html=options.join('');
   if(menu._modelOptions!==html){menu.innerHTML=html;menu._modelOptions=html;}
   if(menu.value!==selectedModel)menu.value=selectedModel;
@@ -630,10 +628,10 @@ function renderModelChoice(stage,route,modeKey,modelKey,effortKey){
   const labels={low:'低',medium:'中',high:'高',xhigh:'最高',max:'Max',ultra:'Ultra',minimal:'最小',none:'なし'};
   const effortHTML=levels.map(level=>`<option value="${esc(level)}">${labels[level]}</option>`).join('');
   if(effort._modelOptions!==effortHTML){effort.innerHTML=effortHTML;effort._modelOptions=effortHTML;}
-  effort.value=config[effortKey];
-  const mode=$(modeKey), auto=state.automaticModels?.[stage];
+  effort.value=(automatic?auto?.[1]:config[effortKey])||'';
+  const mode=$(modeKey);
   mode.value=config[modeKey]||'AUTO';
-  mode.options[0].textContent=auto?`自動 · ${auto[0]} / ${labels[auto[1]]||auto[1]}`:'自動';
+  mode.options[0].textContent='自動';
 }
 function initializeGenerationFold(snapshot){
   if(!snapshot.poses)return;
@@ -766,18 +764,14 @@ for(const [mode,model,effort,preferred] of [
       saveEffort();
     }
   };
-  $(mode).onchange=()=>{configEdit(mode,$(mode).value);ensureEffort();renderStatus();};
+  $(mode).onchange=()=>{
+    configEdit(mode,$(mode).value);
+    renderModelChoices();
+    if($(mode).value==='MANUAL')ensureEffort();
+    renderStatus();
+  };
   $(model).onchange=()=>{
-    const value=$(model).value;
-    if(model==='manualModel'){
-      const route=state.config.executionMode;
-      const choice=modelChoices('MODEL_EDIT',route).get(value);
-      if(choice&&choice.route!==route){
-        configEdit('executionMode',choice.route);
-        $('executionMode').value=choice.route;
-      }
-    }
-    configEdit(model,value);renderModelChoices();ensureEffort();renderStatus();
+    configEdit(model,$(model).value);renderModelChoices();ensureEffort();renderStatus();
   };
   $(effort).onchange=saveEffort;
 }

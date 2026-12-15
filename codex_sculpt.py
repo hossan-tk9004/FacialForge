@@ -245,6 +245,8 @@ class Worker(core.Probe):
                 args['developerInstructions']+=' Exception: the supplied quality_review.record_review helper is explicitly authorized to write the local validation receipt through the verified Blender tool. No other file writes.'
             started=self.rpc('thread/start',args)
             if started.get('model')!=self.model:raise ValueError('Requested Codex model was not selected')
+            if started.get('reasoningEffort') not in (None, self.effort):
+                raise ValueError('Requested Codex reasoning effort was not selected')
             self.model_thread=started['thread']['id']
             inventory=self.rpc('mcpServerStatus/list',dict(threadId=self.model_thread,detail='toolsAndAuthOnly'))
             if any(row.get('tools') and row.get('runtimeStatus')!='disabled' for row in inventory.get('data',[])):
@@ -298,7 +300,7 @@ def dispatch(p,folder,manifest,resuming=False):
     if resuming:
         checkpoint=json.loads((Path(folder)/'run-state.json').read_text(encoding='utf-8'))
         model,effort=checkpoint['model'],checkpoint['effort']
-    elif manifest.get('quality_review'):
+    elif manifest.get('quality_review') or manifest.get('operation')=='joint_skinning':
         model,effort=manifest['requested_model'],manifest['requested_effort']
     else:
         model,effort=core.choose_model(p.model_mode,'MODEL_EDIT',p.manual_model,p.manual_effort)

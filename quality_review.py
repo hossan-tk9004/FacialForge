@@ -98,9 +98,17 @@ def prepare(context,p,parent_folder):
     root=Path(original.get('production_job',str(parent.resolve())))
     round_=int(original.get('quality_round',0))+1
     if round_>MAX_ROUNDS:raise ValueError('自動確認の上限に達しました。未解決箇所を確認してください')
+    model, effort = original.get('requested_model'), original.get('requested_effort')
+    for filename in ('run-state.json', 'request.json'):
+        if (parent/filename).is_file():
+            settings = json.loads((parent/filename).read_text(encoding='utf-8'))
+            if settings.get('model') and settings.get('effort'):
+                model, effort = settings['model'], settings['effort']
+                break
+    if not model or not effort:
+        raise ValueError('造形ジョブの実行モデル・推論強度の記録が見つかりません')
     path=root/'quality-reviews'/('round_'+str(round_)+'_'+uuid4().hex[:8]);path.mkdir(parents=True)
     manifest=copy.deepcopy(original)
-    model, effort = core.choose_model('AUTO','MODEL_EDIT')
     manifest.update(quality_review=True,quality_round=round_,production_job=str(root.resolve()),quality_parent=str(parent.resolve()),quality_read_only=round_==MAX_ROUNDS,
                     title=original['reference_profile']['pose_id']+' / 造形後の独立確認',requested_model=model,requested_effort=effort,quality_folder=str(path.resolve()))
     manifest.pop('attachment_views',None)

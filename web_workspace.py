@@ -93,8 +93,10 @@ class Runtime:
         self.rig_job = None
         self.usage_due = False
         self.catalog_updates = queue.Queue()
-        self.catalog_requests = {}
+        self.catalog_source = 'loopcut' if loopcut_available() else 'codex'
         self.catalog_status = {}
+        core.model_catalogs.clear()
+        core.workspace_model_source = self.catalog_source
         self.last_publish = 0
         self.closed = False
         self.timer = self.tick
@@ -127,6 +129,7 @@ class Runtime:
                            sculptJob='', rigJob='', previewExpression=False)
             self.store = web_state.Workspace(root, initial, read_only=True)
             self.refresh_meshes(context)
+        self.start_model_catalog()
         self.publish(context)
         self.url = self.transport.start()
         self.remember_project()
@@ -786,48 +789,39 @@ end try'''
         usage_status.refresh(p,route=self.config['executionMode'])
         self.usage_due = False
 
-    def refresh_model_catalogs(self):
-        """Fetch account metadata off the Blender thread, without starting an AI turn."""
-        binary = self.codex_path
-        keys = {'codex': binary, 'loopcut': 'plan' if self.config['executionMode']=='loopcut' else ''}
-        core.modeling_route = self.config['executionMode']
+    def start_model_catalog(self):
+        route = self.catalog_source
+        self.catalog_status[route] = 'loading'
+        threading.Thread(target=self.fetch_model_catalog, args=(route,self.codex_path), daemon=True).start()
+
+    def collect_model_catalog(self):
         while not self.catalog_updates.empty():
-            route, key, rows = self.catalog_updates.get_nowait()
-            if keys[route] == key:
-                if rows:
-                    core.model_catalogs[route] = rows
-                self.catalog_status[route] = 'ready' if rows else 'unavailable'
-        for route, key in keys.items():
-            previous_key, requested_at, worker = self.catalog_requests.get(route, (None, 0, None))
-            if previous_key != key:
-                core.model_catalogs.pop(route, None)
-                self.catalog_status[route] = 'unavailable'
-            if not key or (worker and worker.is_alive()):
-                continue
-            if previous_key == key and time.monotonic()-requested_at < 120:
-                continue
-            if route == 'codex' and not Path(key).is_file():
-                continue
-            worker = threading.Thread(target=self.fetch_model_catalog, args=(route,key), daemon=True)
-            self.catalog_requests[route] = (key,time.monotonic(),worker)
-            self.catalog_status[route] = 'loading'
-            worker.start()
+            route, rows, error = self.catalog_updates.get_nowait()
+            core.model_catalogs[route] = rows
+            self.catalog_status[route] = 'ready' if rows else 'unavailable'
+            if not rows:
+                self.store.log(f'{route} のモデル一覧を取得できません: {error}')
 
     def fetch_model_catalog(self, route, key):
         rows = []
+        error = ''
         try:
             if route == 'loopcut':
                 from loopcut import chatgpt_auth
                 rows = chatgpt_auth.list_models()
             else:
+                if not Path(key).is_file():
+                    raise ValueError('Codex実行ファイルが見つかりません')
                 with tempfile.TemporaryDirectory(prefix='facial-forge-models-') as folder:
                     probe = core.Probe(key, folder, timeout=15, mode='catalog')
                     probe.run()
                     rows = probe.report.get('available_models', [])
+                    error = probe.report.get('error', '')
             rows = core.catalog_rows(rows, route)
-        except Exception:
+        except Exception as exc:
             rows = []
-        self.catalog_updates.put((route,key,rows))
+            error = str(exc) or type(exc).__name__
+        self.catalog_updates.put((route,rows,error or '利用可能なモデルがありません'))
 
     def generation(self, command):
         self.idle()
@@ -1016,7 +1010,7 @@ end try'''
                     item['references'],item['prompt']=self.prepare_tile(item, Path(self.tile_inputs.name))
                     item['regeneration']=None
                 probe = core.Probe(self.codex_path,self.store.root/'web-generation'/item['pose']/'_jobs',model,
-                    item['prompt'],effort=effort,references=item['references'],regeneration=item['regeneration'],
+                    item['prompt'],effort=effort,references=item['references'],regeneration=item['regeneration'],catalog_checked=True,
                     context=dict(pose_id=item['pose'],angle=item['angle'],stage='REFERENCE_IMAGE',
                                  target_capture_report=item['capture_report'], neutral_dir=item['neutral_dir']))
                 probe.report['workspace_raw_output']=True
@@ -1037,6 +1031,7 @@ end try'''
                 pose=item['pose'],angle=item['angle'],report=str(self.probe.folder/'report.json'),
                 neutral_dir=item['neutral_dir'],capture_report=item['capture_report'],model=model,effort=effort)
             self.store.data['jobs'].append(self.current)
+            self.store.log(f"{item['pose']} / 画像生成開始 · {model} / {effort} / Codex")
             if progress:
                 progress.update(status='running',current=dict(pose=item['pose'],angle=item['angle']),stage='connecting')
             addon().settings().running = True
@@ -1135,6 +1130,9 @@ end try'''
         p,_=self.bind_weights(context,pose,revision=revision)
         self.config['activeOperation']='sculpt'
         previous=p.native_sculpt_job
+        model_settings = None
+        if not p.sculpt_mirror:
+            model_settings = core.choose_model(p.model_mode,'MODEL_EDIT',p.manual_model,p.manual_effort)
         try:
             starter=codex_sculpt.start if self.config['executionMode']=='codex' else native_sculpt.start
             folder=starter(context,p,acknowledged,revision=revision) if revision else starter(context,p,acknowledged)
@@ -1154,7 +1152,9 @@ end try'''
         self.store.data['jobs'].append(self.native_job)
         if self.config.get('autoResumeAfterCredits') is True:
             self.store.data['creditRecovery']=dict(status='armed',job=str(folder),message='利用枠による停止時に自動再開します')
-        self.store.log(pose+' / '+('CODEX・BlenderMCP' if self.config['executionMode']=='codex' else 'Loopcut')+'造形を開始。バックアップと新規Shape Keyを作成')
+        route = 'Codex・Blender MCP' if self.config['executionMode']=='codex' else 'Loopcut'
+        settings = ' / '.join(model_settings) if model_settings else '固定Python左右転写'
+        self.store.log(f'{pose} / 造形開始 · {settings} / {route}')
         try:
             transfer=json.loads((Path(folder)/'symmetry-transfer.json').read_text(encoding='utf-8'))
             summary=transfer['summary']
@@ -1260,8 +1260,11 @@ end try'''
                 next_review=result['status']=='needs_review' and bool(result.get('checks')) and review.get('status')=='recapture_required' and safe and manifest.get('quality_round',0)<quality_review.MAX_ROUNDS
                 if result['status']=='shape_keys_ready_for_manual_review' and not quality_review.passed(job['id'],manifest):result['status']='needs_review'
             if next_review:
-                self.start_quality_review(context,job)
-                return
+                try:
+                    self.start_quality_review(context,job)
+                    return
+                except (OSError, ValueError, KeyError) as exc:
+                    result.update(status='interrupted', error=str(exc))
             job['phase']='completed' if result['status']=='shape_keys_ready_for_manual_review' else 'interrupted'
             job['detail']=result['status']
             if result.get('error'):job['error']=str(result['error'])
@@ -1457,7 +1460,9 @@ end try'''
         try:
             batch=self.store.data.get('sculptBatch')
             if batch and batch.get('status')=='stopping':raise InterruptedError('停止要求を受け付けました。独立確認は再開時に開始します')
-            self.store.log(parent_job['pose']+' / 5方向撮影→新しいAstraの独立確認 '+str(manifest['quality_round'])+'/'+str(quality_review.MAX_ROUNDS)+'。同じシェイプ上で局所修正')
+            route = self.config['executionMode']
+            self.store.log(f"{parent_job['pose']} / 独立品質チェック {manifest['quality_round']}/{quality_review.MAX_ROUNDS} · "
+                           f"{manifest['requested_model']} / {manifest['requested_effort']} / {route}")
             quality_review.dispatch(context,p,folder,manifest,self.config['executionMode'])
             if self.config.get('autoResumeAfterCredits') is True:self.store.data['creditRecovery']=dict(status='armed',job=str(folder),message='独立確認の利用枠による停止時に自動再開します')
         except Exception as exc:
@@ -2098,7 +2103,9 @@ end try'''
                 batch=self.store.data.get('sculptBatch')
                 if batch and batch.get('status') in ('stopped','interrupted'):batch['status']='superseded'
                 self.config['rigJob']=str(folder);self.track_rig(folder,kind)
-                self.store.log(joint_skinning.KINDS[kind]['title']+' / ジョイントとスキニングの検査・必要な修正を開始')
+                rig = json.loads((Path(folder)/'rig.json').read_text(encoding='utf-8'))
+                self.store.log(f"{joint_skinning.KINDS[kind]['title']} / ジョイント処理開始 · "
+                               f"{rig['requested_model']} / {rig['requested_effort']} / {self.config['executionMode']}")
         elif action in ('prepare_sculpt_all','sculpt_all'):
             checked = (cmd['checked_poses'] or []) if 'checked_poses' in cmd else None
             check,guard,signature=self.check_sculpt_batch(context,checked)
@@ -2291,9 +2298,6 @@ end try'''
         elif action == 'auto_codex':
             self.idle()
             self.codex_path=core.locate_codex()
-            if 'codex' in self.catalog_requests:
-                key, _, worker = self.catalog_requests['codex']
-                self.catalog_requests['codex'] = (key, -float('inf'), worker)
             self.usage_due=True
         elif action == 'send':
             # Steering is restricted to the Forge-owned active job, never another chat.
@@ -2318,9 +2322,25 @@ end try'''
         data=self.store.public()
         data['modelCatalogs'] = core.model_catalogs
         data['modelCatalogStatus'] = self.catalog_status
-        choose_model = getattr(core, 'choose_model', None)
-        if choose_model is not None:
-            data['automaticModels'] = {stage:choose_model('AUTO',stage) for stage in core.AUTO_MODELS}
+        data['modelCatalogSource'] = self.catalog_source
+        data['automaticModels'] = {}
+        data['modelSelectionErrors'] = {}
+        for stage, mode, model, effort in (
+            ('REFERENCE_IMAGE','imageModelMode','imageManualModel','imageManualEffort'),
+            ('MODEL_EDIT','modelMode','manualModel','manualEffort'),
+        ):
+            try:
+                data['automaticModels'][stage] = core.choose_model('AUTO',stage)
+            except ValueError as exc:
+                if self.config[mode] == 'AUTO':
+                    data['modelSelectionErrors'][stage] = str(exc)
+            if self.config[mode] == 'MANUAL':
+                try:
+                    core.choose_model('MANUAL',stage,self.config[model],self.config[effort])
+                except ValueError as exc:
+                    data['modelSelectionErrors'][stage] = str(exc)
+            if stage in data['modelSelectionErrors'] and self.catalog_status.get(self.catalog_source)=='loading':
+                data['modelSelectionErrors'][stage] = 'モデル一覧を取得中…'
         c=self.config
         data.update(version=core.VERSION,meshes=self.meshes,scene=context.scene.name,
                     queued=sum(len(item['angles']) for item in self.pending),queued_requests=len(self.pending),
@@ -2448,11 +2468,11 @@ end try'''
                     else:
                         if cmd['action']=='duplicate_character':
                             self.publish(context)
+                self.collect_model_catalog()
                 if not self.store.read_only:
                     self.poll_ue_capture()
                     self.process_generation()
                     self.refresh_usage_if_due()
-                    self.refresh_model_catalogs()
                     self.poll_history_clear()
                     codex_sculpt.poll(context,addon().settings())
                     self.collect_sculpt_result(context)
@@ -2479,6 +2499,7 @@ end try'''
         self.store.save()
         self.remember_project()
         self.transport.close()
+        core.workspace_model_source = None
 
 
 def active():
