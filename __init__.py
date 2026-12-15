@@ -547,6 +547,7 @@ def register():
     shape_revisions = importlib.reload(shape_revisions)
     model_symmetry = importlib.reload(model_symmetry)
     codex_sculpt = importlib.reload(codex_sculpt)
+    importlib.reload(codex_sculpt.modeling_tools)
     history_transport = importlib.reload(history_transport)
     project_memory = importlib.reload(project_memory)
     desktop_integration = importlib.reload(desktop_integration)

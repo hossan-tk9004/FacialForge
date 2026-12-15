@@ -11,7 +11,7 @@ import time
 import tomllib
 from uuid import uuid4
 
-from . import core, weights_core, anatomy_contract, shape_revisions, auto_recovery, model_symmetry, blender_skills
+from . import core, weights_core, anatomy_contract, shape_revisions, auto_recovery, model_symmetry, blender_skills, modeling_tools
 
 MARKER = '_facial_forge_codex_instance'
 TOOL = 'facial_forge_blender'
@@ -143,7 +143,7 @@ def limit_tool_output(output):
     return output[:MAX_TOOL_OUTPUT - len(marker) - 1000] + marker + output[-1000:]
 
 
-def prompt(manifest,resuming=False):
+def prompt(manifest,resuming=False,folder=None):
     if manifest.get('quality_review'):
         from . import quality_review
         return quality_review.prompt(manifest)+('\n中断した同じキーと確認作業を継続する。座標を初期化しない。' if resuming else '')
@@ -169,6 +169,7 @@ Basis、既存キー、mesh.vertices、トポロジー、変換、リグ、モ�
 完了時は追加したキーの値を0へ戻す。既存キーの値を保持する。ユーザーがBlender上でレビューする。
 最後に変更点、重みの解釈、未確認事項を簡潔に報告する。保存・検証・会話出力はToolが行う。
 この担当は造形までを担当し、造形後の5方向キャプチャによる局所破綻の確認修正はToolが新しいAstraの会話へ引き継ぐ。
+{modeling_tools.prompt_section(folder)}
 
 {weights_core.prompt_section(manifest['reference_profile'])}
 {anatomy_contract.prompt_section(manual_review=True)}
@@ -204,7 +205,7 @@ class Worker(core.Probe):
         super().__init__(binary,folder,model=model,effort=effort,timeout=1800,mode='sculpt')
         self.folder=Path(folder)
         self.manifest=manifest
-        self.prompt=prompt(manifest,resuming)
+        self.prompt=prompt(manifest,resuming,self.folder)
         self.control=core.Probe(binary,self.folder,mode='metadata')
         self.control.folder=self.folder/'mcp-transport'
         self.report=dict(status='starting',route='codex_blender_mcp',model=model,effort=effort,
