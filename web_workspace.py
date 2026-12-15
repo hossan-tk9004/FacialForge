@@ -1080,19 +1080,22 @@ end try'''
                      approvals={pose:self.store.data['approvals'].get(pose) for pose in poses})
         return hashlib.sha256(json.dumps(content,sort_keys=True,ensure_ascii=False).encode()).hexdigest()
 
-    def checked_poses(self, context, values):
+    def checked_poses(self, context, values, *, defer_dependencies=False):
         available = self.store.data['poses']
         if not isinstance(values,list) or not values or any(not isinstance(p,str) or p not in available for p in values):
             raise ValueError('表情一覧で1つ以上の表情にチェックを入れてください')
         poses = [pose for pose in available if pose in values]
         if 'mouthClose' in poses:
             sources = shape_revisions.MOUTH_SOURCES
-            status = shape_revisions.mouth_close_status(context.scene,self.config['meshTargets'])
-            missing = [row['pose'] for row in status['sources'] if not row['ready'] and row['pose'] not in poses]
-            if missing:
-                raise ValueError('mouthCloseの計算元を本番に適応するか、一緒にチェックしてください: '+', '.join(missing))
+            if not defer_dependencies:
+                status = shape_revisions.mouth_close_status(context.scene,self.config['meshTargets'])
+                missing = [row['pose'] for row in status['sources'] if not row['ready'] and row['pose'] not in poses]
+                if missing:
+                    raise ValueError('mouthCloseの計算元を本番に適応するか、一緒にチェックしてください: '+', '.join(missing))
             poses = [p for p in sources if p in poses]+['mouthClose']+[p for p in poses if p not in (*sources,'mouthClose')]
-        poses = model_symmetry.order(self.store.data,poses,include_unselected=False)
+        poses = model_symmetry.order(self.store.data,poses,include_unselected=False,defer_cycles=defer_dependencies)
+        if defer_dependencies:
+            return poses
         for pose in poses:
             source = model_symmetry.source_for(self.store.data,pose)
             if source and source not in poses:
@@ -1103,8 +1106,8 @@ end try'''
     def check_sculpt_batch(self, context, checked=None):
         self.require_native_sculpt()
         self.idle()
-        poses=(model_symmetry.order(self.store.data,shape_revisions.modeling_order(self.store.data['poses']))
-               if checked is None else self.checked_poses(context,checked))
+        poses=(model_symmetry.order(self.store.data,shape_revisions.modeling_order(self.store.data['poses']),defer_cycles=True)
+               if checked is None else self.checked_poses(context,checked,defer_dependencies=True))
         missing=[pose for pose in poses if pose!='mouthClose' and not model_symmetry.source_for(self.store.data,pose) and not self.store.data['approvals'].get(pose)]
         if not poses or missing:
             raise ValueError('一括造形には対象表情の5方向承認が必要です。未承認: '+', '.join(missing))
@@ -1169,6 +1172,30 @@ end try'''
             batch['ignored'][name]=list(dict.fromkeys(batch['ignored'].get(name,[])+keys))
         batch['jobs'][manifest['reference_profile']['pose_id']]=str(folder)
 
+    def batch_dependency_issue(self, context, batch, position, pose):
+        targets = self.config['meshTargets']
+        if pose=='mouthClose':
+            status=shape_revisions.mouth_close_status(context.scene,targets)
+            applied={(row['pose'],Path(row['job']).resolve()) for row in shape_revisions.records(context.scene)
+                     if row.get('status')=='applied' and row['key']==row['pose']}
+            pending=[source for source in shape_revisions.MOUTH_SOURCES if batch['jobs'].get(source)
+                     and (source,Path(batch['jobs'][source]).resolve()) not in applied]
+            if pending:
+                return '今回の計算元が本番キーに未適応: '+', '.join(pending)
+            return '' if status['ready'] else status['message']
+
+        source = model_symmetry.source_for(self.store.data,pose)
+        if not source:
+            return ''
+        if source in batch['poses'] and (source not in batch['poses'][:position] or source in batch['outcomes']):
+            return source+' の今回の造形結果を転写できません'
+        try:
+            model_symmetry.contract(context.scene,source,pose,targets,
+                                    self.store.profile(source).get('revisionSource',''),self.store.root)
+        except ValueError as exc:
+            return str(exc)
+        return ''
+
     def start_next_sculpt(self, context):
         batch=self.store.data['sculptBatch']
         if batch['status']!='running':
@@ -1178,35 +1205,35 @@ end try'''
                 raise ValueError('全表情の造形条件が開始時から変更されています。設定を確認してください')
             if not native_sculpt.same_guard(native_sculpt.source_guard(context,batch['ignored']),batch['guard']):
                 raise ValueError('今回追加したキー以外のシーン状態に変更があります。確認してから再開してください')
-            if batch['completed']>=batch['total']:
-                batch.update(status='completed',current=None)
-                self.store.log('一括造形が完了（'+str(batch['total'])+'表情）。Shape KeyをBlenderで確認してください')
-                return
-            pose=batch['poses'][batch['completed']]
             batch['current']=None
-            if pose=='mouthClose':
-                status=shape_revisions.mouth_close_status(context.scene,self.config['meshTargets'])
-                pending=[]
-                for source in shape_revisions.MOUTH_SOURCES:
-                    job=batch['jobs'].get(source)
-                    if job and not any(row['pose']==source and Path(row['job']).resolve()==Path(job).resolve() and row['key']==source and row.get('status')=='applied' for row in shape_revisions.records(context.scene)):
-                        pending.append(source)
-                if not status['ready'] or pending:
-                    batch['dependency_wait']=True
-                    raise ValueError('mouthCloseの計算元を本番へ適応してから「造形を再開」してください: '+(', '.join(pending)+' の今回の候補が未適応' if pending else status['message']))
-                result=self.calculate_mouth_close(context)
-                for name in result['objects']:
-                    batch['ignored'].setdefault(name,[]).append(result['key'])
-                batch['jobs']['mouthClose']=result['job']
-                batch['completed']+=1;batch['dependency_wait']=False
-                self.start_next_sculpt(context)
-                return
-            p,_=self.bind_weights(context,pose)
-            _,current,warnings,_=native_sculpt.preflight(context,p)
-            # The whole original-scene guard above verifies that only our earlier new keys changed.
-            folder=self.launch_sculpt(context,pose,native_sculpt.warning_token(current,warnings) if warnings else '')
-            batch['current']=pose
-            self.remember_batch_keys(folder)
+            batch.pop('dependency_wait',None)
+            outcomes=batch.setdefault('outcomes',{})
+            for position in range(batch['completed']+len(outcomes),batch['total']):
+                pose=batch['poses'][position]
+                issue=self.batch_dependency_issue(context,batch,position,pose)
+                if issue:
+                    outcomes[pose]=dict(status='deferred',reason=issue)
+                    self.store.log(f'{pose} / 保留 · {issue}')
+                    continue
+                if pose=='mouthClose':
+                    result=self.calculate_mouth_close(context)
+                    for name in result['objects']:
+                        batch['ignored'].setdefault(name,[]).append(result['key'])
+                    batch['jobs'][pose]=result['job']
+                    batch['completed']+=1
+                    if not native_sculpt.same_guard(native_sculpt.source_guard(context,batch['ignored']),batch['guard']):
+                        raise ValueError('差分計算後に対象シーンの状態が変わりました。確認してから再開してください')
+                    continue
+                p,_=self.bind_weights(context,pose)
+                _,current,warnings,_=native_sculpt.preflight(context,p)
+                folder=self.launch_sculpt(context,pose,native_sculpt.warning_token(current,warnings) if warnings else '')
+                batch['current']=pose
+                self.remember_batch_keys(folder)
+                break
+            else:
+                batch['status']='completed'
+                review=sum(row['status']=='needs_review' for row in outcomes.values())
+                self.store.log(f"一括造形の処理終了 · 完了 {batch['completed']} / 要確認 {review} / 保留 {len(outcomes)-review}")
         except Exception as exc:
             batch.update(status='interrupted',error=str(exc))
             self.store.log('全表情造形を中断: '+str(exc))
@@ -1246,6 +1273,7 @@ end try'''
             return
         job=self.native_job
         manifest={}
+        review_only=False
         try:
             result=json.loads(Path(job['report']).read_text(encoding='utf-8'))
             manifest=json.loads((Path(job['id'])/'sculpt.json').read_text(encoding='utf-8'))
@@ -1256,8 +1284,15 @@ end try'''
             if is_quality:
                 try:review=json.loads((Path(job['id'])/'quality-review.json').read_text(encoding='utf-8'))
                 except (OSError,ValueError):review={}
-                safe=all(v for k,v in result.get('checks',{}).items() if k!='independent_visual_review')
-                next_review=result['status']=='needs_review' and bool(result.get('checks')) and review.get('status')=='recapture_required' and safe and manifest.get('quality_round',0)<quality_review.MAX_ROUNDS
+                checks=result.get('checks') or {}
+                safe=all(checks.get(key) is True for key in (
+                    'original_neutral_and_existing_keys_unchanged','backup_unchanged','quality_protected_state','any_target_deformed'))
+                safe=safe and all(v is True for k,v in checks.items() if k!='independent_visual_review')
+                safe=safe and not (result.get('error') or result.get('errors') or result.get('quota_exhausted'))
+                review_only=(result['status']=='needs_review' and safe and checks.get('independent_visual_review') is False
+                             and review.get('status') in ('needs_review','recapture_required')
+                             and (Path(job['id'])/'paused.blend').is_file())
+                next_review=review_only and review.get('status')=='recapture_required' and manifest['quality_round']<quality_review.MAX_ROUNDS
                 if result['status']=='shape_keys_ready_for_manual_review' and not quality_review.passed(job['id'],manifest):result['status']='needs_review'
             if next_review:
                 try:
@@ -1265,11 +1300,13 @@ end try'''
                     return
                 except (OSError, ValueError, KeyError) as exc:
                     result.update(status='interrupted', error=str(exc))
+                    review_only=False
             job['phase']='completed' if result['status']=='shape_keys_ready_for_manual_review' else 'interrupted'
             job['detail']=result['status']
             if result.get('error'):job['error']=str(result['error'])
         except (OSError,ValueError,KeyError):
             job.update(phase='interrupted',error='造形結果の保存を確認してください')
+            review_only=False
         self.store.log(job['pose']+' / 造形: '+job['phase']+'（見た目はBlenderで確認）'+(' / '+job['error'] if job.get('error') else ''))
         ready=job['phase']=='completed'
         production_job=manifest.get('production_job',job['id'])
@@ -1303,9 +1340,15 @@ end try'''
             if job['phase']=='completed':
                 batch['completed']+=1
                 batch['current']=None
+            elif review_only:
+                reason=review.get('notes') or '独立品質チェックで見た目の確認が必要です'
+                batch.setdefault('outcomes',{})[job['pose']]=dict(status='needs_review',reason=reason)
+                batch['current']=None
+                self.store.profile(job['pose'])['revisionSource']=manifest['shape_key']
+                self.store.log(f"{job['pose']} / 要確認 · 修正候補を保持 · {reason}")
             if batch['status']=='stopping':
                 batch['status']='stopped'
-            elif job['phase']!='completed':
+            elif not ready and not review_only:
                 batch.update(status='interrupted',error=job.get('error') or job.get('detail'))
             else:
                 self.start_next_sculpt(context)
@@ -2114,7 +2157,7 @@ end try'''
                     raise ValueError('事前点検後に警告状態が更新されました。造形を再実行してください')
                 if check['warnings']:self.store.log('実行時警告（確認ダイアログなしで続行）: '+' / '.join(check['warnings']))
                 self.store.data['sculptBatch']=dict(status='running',poses=check['poses'],total=check['total'],
-                    completed=0,current=None,guard=guard,ignored={},jobs={},input_signature=signature,error='',checked='checked_poses' in cmd)
+                    completed=0,current=None,guard=guard,ignored={},jobs={},outcomes={},input_signature=signature,error='',checked='checked_poses' in cmd)
                 self.start_next_sculpt(context)
         elif action=='derive_mouth_close' or (action in ('prepare_sculpt','sculpt') and pose=='mouthClose'):
             self.idle()

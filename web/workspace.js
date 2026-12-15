@@ -581,18 +581,20 @@ function renderStatus(){
 }
 function renderSculptStatus(snapshot){
   const batch=snapshot?.sculptBatch;
+  const outcomes=Object.entries(batch?.outcomes||{});
+  const processed=(batch?.completed||0)+outcomes.length;
   const runningBatch=['running','stopping'].includes(batch?.status);
   const job=snapshot?.activeSculpt;
   const bar=$('sculptBatchBar');
   bar.hidden=!runningBatch;
   bar.max=runningBatch?Math.max(1,batch.total):1;
-  bar.value=runningBatch?batch.completed:0;
+  bar.value=runningBatch?processed:0;
   const stage=job?.qualityRound?`品質チェック中（${job.qualityRound}/${job.qualityTotal}）`:'造形中';
   let label='待機中';
   if(runningBatch){
     const scope=batch.checked?'チェックした表情':'全表情';
     const pose=job?.pose||batch.current;
-    label=`${scope}：${batch.status==='stopping'?'停止中':stage} ${batch.completed}/${batch.total}${pose?' · '+pose:''}`;
+    label=`${scope}：${batch.status==='stopping'?'停止中':stage} ${processed}/${batch.total}${pose?' · '+pose:''}`;
   }else if(job){
     label=`${job.pose} / ${stage}`;
   }else if(snapshot?.rigBusy){
@@ -601,6 +603,17 @@ function renderSculptStatus(snapshot){
   const status=$('sculptBatchLabel');
   if(status.textContent!==label)status.textContent=label;
   $('sculptBatchSpinner').hidden=!(runningBatch||job||snapshot?.rigBusy);
+  $('sculptBatchResults').hidden=!batch?.outcomes;
+  if(batch?.outcomes){
+    const review=outcomes.filter(([,row])=>row.status==='needs_review').length;
+    const phase={completed:'処理終了',interrupted:'中断',stopped:'停止',superseded:'終了'}[batch.status];
+    $('sculptBatchCounts').textContent=`${phase?phase+' · ':''}完了 ${batch.completed} / 要確認 ${review} / 保留 ${outcomes.length-review}${batch.error?' · '+batch.error:''}`;
+    $('sculptBatchExceptions').hidden=!outcomes.length;
+    const list=$('sculptBatchOutcomeList');
+    const markup=outcomes.map(([pose,row])=>
+      `<li>${esc(pose)} · ${row.status==='needs_review'?'要確認':'保留'} · ${esc(row.reason)}</li>`).join('');
+    if(list.innerHTML!==markup)list.innerHTML=markup;
+  }
 }
 function renderModelChoices(){
   const source=state.modelCatalogSource;
