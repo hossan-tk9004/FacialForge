@@ -39,6 +39,22 @@ def loopcut_available():
         return False
 
 
+def sculpt_handlers(mode):
+    if mode == 'loopcut':
+        return native_sculpt.start, native_loopcut.resume_sculpt
+    if mode == 'codex':
+        return codex_sculpt.start, codex_sculpt.resume
+    raise ValueError('未知の造形実行先です')
+
+
+def sculpt_route(manifest):
+    # Legacy Loopcut jobs predate the explicit execution_route field.
+    route = manifest.get('execution_route', 'loopcut')
+    if route == 'loopcut':return 'loopcut'
+    if route == 'codex_blender_mcp':return 'codex'
+    raise ValueError('造形ジョブの実行先が不明です')
+
+
 class Runtime:
     def __init__(self, context, restore_last_project=None):
         self.window = context.window
@@ -48,6 +64,7 @@ class Runtime:
         self.character_scene = self.scene_identity(context)
         self.character_scope = uuid4().hex
         p = context.window_manager.loopcut_image_probe
+        self.catalog_source = 'loopcut' if loopcut_available() else 'codex'
         self.codex_path = core.locate_codex()
         self.use_project_memory = not bpy.app.background if restore_last_project is None else restore_last_project
         remembered = project_memory.load() if self.use_project_memory else ''
@@ -67,7 +84,7 @@ class Runtime:
         initial=dict(
             datasetPath=p.reference_root, neutralPath=p.target_neutral_dir,
             characterName=character,
-            outputRoot=str(root), workFolder=str(project) if project else '', autoResumeAfterCredits=False, executionMode='loopcut' if loopcut_available() else 'codex', modelMode=p.model_mode, manualModel=p.manual_model or 'gpt-6.2-sol',
+            outputRoot=str(root), workFolder=str(project) if project else '', autoResumeAfterCredits=False, executionMode=self.catalog_source, modelMode=p.model_mode, manualModel=p.manual_model or 'gpt-6.2-sol',
             manualEffort=p.manual_effort, symmetry=p.symmetry_enabled, generationNote=p.note,
             overallMemo=p.deform_instructions.as_string() if p.deform_instructions else '',
             captureTargets=[r.name for r in p.capture_objects if r.include],
@@ -93,7 +110,6 @@ class Runtime:
         self.rig_job = None
         self.usage_due = False
         self.catalog_updates = queue.Queue()
-        self.catalog_source = 'loopcut' if loopcut_available() else 'codex'
         self.catalog_status = {}
         core.model_catalogs.clear()
         core.workspace_model_source = self.catalog_source
@@ -134,12 +150,22 @@ class Runtime:
         self.url = self.transport.start()
         self.remember_project()
 
+    @property
+    def has_loopcut(self):
+        # Detect the host once, but don't import a disabled add-on during polling.
+        return self.catalog_source == 'loopcut' and sys.modules.get('loopcut') is not None
+
+    def restore_execution_mode(self):
+        # A Loopcut host can also run MCP. Keep an explicit MCP selection.
+        if not self.has_loopcut:
+            self.config['executionMode'] = 'codex'
+        elif self.config.get('executionMode') not in ('loopcut', 'codex'):
+            self.config['executionMode'] = 'loopcut'
+
     def initialize_store(self, context, props):
         self.config.setdefault('captureTextures', props.capture_textures)
         self.config.setdefault('captureLighting', props.capture_lighting)
-        native = loopcut_available()
-        if self.config.get('executionMode') not in ('loopcut', 'codex') or not native:
-            self.config['executionMode'] = 'loopcut' if native else 'codex'
+        self.restore_execution_mode()
         self.config['autoResumeAfterCredits'] = self.config.get('autoResumeAfterCredits') is True
         self.config.setdefault('sculptSymmetry', False)
         self.config.setdefault('useBlenderSkill', True)
@@ -169,7 +195,7 @@ class Runtime:
 
     def idle(self):
         native_busy=False
-        if loopcut_available():
+        if self.has_loopcut:
             from loopcut import state
             native_busy=state.session()['busy']
         if self.busy() or native_busy:
@@ -429,10 +455,7 @@ class Runtime:
         previous = self.store
         self.store = candidate
         self.config['autoResumeAfterCredits']=self.config.get('autoResumeAfterCredits') is True
-        if self.config.get('executionMode') not in ('loopcut','codex'):
-            self.config['executionMode']='loopcut' if loopcut_available() else 'codex'
-        if not loopcut_available():
-            self.config['executionMode']='codex'
+        self.restore_execution_mode()
         try:
             self.sanitize_project_files()
             self.load_dataset()
@@ -689,7 +712,7 @@ end try'''
         if 'executionMode' in patch:
             if patch['executionMode'] not in ('loopcut','codex'):
                 raise ValueError('未知の実行先です')
-            if patch['executionMode']=='loopcut' and not loopcut_available():
+            if patch['executionMode']=='loopcut' and not self.has_loopcut:
                 raise ValueError('通常のBlenderではLoopcut標準Astra経路を選択できません')
         for key in strings:
             if key in patch:
@@ -1064,7 +1087,7 @@ end try'''
     def require_native_sculpt(self):
         mode=self.config['executionMode']
         if mode=='loopcut':
-            if not loopcut_available():raise ValueError('Loopcut標準Astra経路はこの環境では利用できません')
+            if not self.has_loopcut:raise ValueError('Loopcut標準Astra経路はこの環境では利用できません')
         elif mode=='codex':
             if not Path(self.codex_path).is_file():raise ValueError('Codexを自動検出できません。インストール後に再検出してください')
             codex_sculpt.server_name()
@@ -1137,7 +1160,7 @@ end try'''
         if not p.sculpt_mirror:
             model_settings = core.choose_model(p.model_mode,'MODEL_EDIT',p.manual_model,p.manual_effort)
         try:
-            starter=codex_sculpt.start if self.config['executionMode']=='codex' else native_sculpt.start
+            starter, _ = sculpt_handlers(self.config['executionMode'])
             folder=starter(context,p,acknowledged,revision=revision) if revision else starter(context,p,acknowledged)
         except Exception:
             # Preparation may already have produced keys before an authentication/dispatch failure.
@@ -1503,10 +1526,10 @@ end try'''
         try:
             batch=self.store.data.get('sculptBatch')
             if batch and batch.get('status')=='stopping':raise InterruptedError('停止要求を受け付けました。独立確認は再開時に開始します')
-            route = self.config['executionMode']
+            route = sculpt_route(manifest)
             self.store.log(f"{parent_job['pose']} / 独立品質チェック {manifest['quality_round']}/{quality_review.MAX_ROUNDS} · "
                            f"{manifest['requested_model']} / {manifest['requested_effort']} / {route}")
-            quality_review.dispatch(context,p,folder,manifest,self.config['executionMode'])
+            quality_review.dispatch(context,p,folder,manifest,route)
             if self.config.get('autoResumeAfterCredits') is True:self.store.data['creditRecovery']=dict(status='armed',job=str(folder),message='独立確認の利用枠による停止時に自動再開します')
         except Exception as exc:
             core.write_json(folder/'result.json',dict(status='interrupted',error=str(exc) or type(exc).__name__,quota_exhausted=auto_recovery.quota_error(str(exc))))
@@ -1558,7 +1581,7 @@ end try'''
         fresh=shape_revisions.refresh(context.scene,pose,self.config['meshTargets'],self.store.profile(pose).get('revisionSource',''),self.store.root)
         self.store.profile(pose)['revisionSource']=fresh['selection']
         expected=fresh['history']
-        native=loopcut_available()
+        native=self.has_loopcut
         if not native:
             if not Path(self.codex_path).is_file():raise ValueError('Codexを自動検出できません。インストール後に再検出してください')
             codex_sculpt.server_name()
@@ -1633,7 +1656,7 @@ end try'''
 
     def start_shape_reload(self,context,pose):
         self.idle();self.scene_check(context);profile=self.store.profile(pose)
-        native=loopcut_available()
+        native=self.has_loopcut
         if not native:
             if not Path(self.codex_path).is_file():raise ValueError('Codexを自動検出できません。インストール後に再検出してください')
             codex_sculpt.server_name()
@@ -1739,7 +1762,7 @@ end try'''
         except ValueError:snapshot={}
         if snapshot.get('route') not in (None,self.config['executionMode']):snapshot={}
         now=time.time()
-        if loopcut_available():
+        if self.has_loopcut:
             from loopcut import state as native_state
             if native_state.session()['busy']:
                 state.update(message='Loopcutの他の処理が終了するまで待機',next_check=now+5)
@@ -2079,7 +2102,7 @@ end try'''
             self.idle()
             self.scene_check(context)
             mode = self.config['executionMode']
-            if mode=='loopcut' and not loopcut_available():
+            if mode=='loopcut' and not self.has_loopcut:
                 raise ValueError('Loopcut標準Astra経路はこの環境では利用できません')
             poses = self.checked_poses(context,cmd.get('checked_poses'))
             sections = ['指定した表情のみを、この順で処理してください。\n'+ ' → '.join(poses)]
@@ -2107,7 +2130,7 @@ end try'''
             if pose=='mouthClose':raise ValueError('mouthCloseはAIへの指示を使わず、Facial Forge内で差分計算します')
             p, profile = self.bind_weights(context,pose)
             mode=self.config['executionMode']
-            if mode=='loopcut' and not loopcut_available():
+            if mode=='loopcut' and not self.has_loopcut:
                 raise ValueError('Loopcut標準Astra経路はこの環境では利用できません')
             folder, payload=model_handoff.export_modeling_prompt(context,p,pose,profile,'LOOPCUT' if mode=='loopcut' else 'CODEX')
             paired=model_symmetry.target_for(self.store.data,pose)
@@ -2267,7 +2290,7 @@ end try'''
             job_manifest=json.loads((Path(self.config['sculptJob'])/'sculpt.json').read_text(encoding='utf-8'))
             if job_manifest['reference_profile']['pose_id']=='mouthClose':
                 raise ValueError('旧方式のmouthClose造形は再開しません。計算元を本番に適応し「差分からmouthCloseを作成」を実行してください')
-            expected='codex' if job_manifest.get('execution_route')=='codex_blender_mcp' else 'loopcut'
+            expected=sculpt_route(job_manifest)
             if self.config['executionMode']!=expected:
                 raise ValueError('再開元の実行先と現在の設定が一致しません')
             path=Path(self.config['sculptJob'])
@@ -2300,7 +2323,9 @@ end try'''
                     job_manifest['quality_sources']=json.loads((production/'sculpt.json').read_text(encoding='utf-8'))['quality_sources']
                     core.write_json(path/'sculpt.json',job_manifest);self.store.log('確認画像を現在指定のNeutralと表情意図から再固定しました')
                 folder=quality_review.dispatch(context,p,path,job_manifest,expected)
-            else:folder = (codex_sculpt.resume if expected=='codex' else native_loopcut.resume_sculpt)(context,p)
+            else:
+                _, resume = sculpt_handlers(expected)
+                folder = resume(context,p)
             manifest=json.loads((Path(folder)/'sculpt.json').read_text(encoding='utf-8'))
             resumed_pose=manifest['reference_profile']['pose_id']
             self.native_job=dict(id=str(folder),operation='sculpt',phase='running',pose=resumed_pose,report=str(folder/'result.json'))
@@ -2437,7 +2462,7 @@ end try'''
                                  if dataset and not dataset_warning else {})
         data['codexPath']=self.codex_path
         data['folderPicking']=self.folder_picker is not None
-        data['connection']=dict(loopcut=bool(loopcut_available()),codex=Path(self.codex_path).is_file(),ue=False)
+        data['connection']=dict(loopcut=self.has_loopcut,codex=Path(self.codex_path).is_file(),ue=False)
         try:
             data['usage']=json.loads(p.usage_snapshot) if p.usage_snapshot else {}
         except ValueError:
