@@ -2506,6 +2506,11 @@ class FF_OT_workspace(bpy.types.Operator):
         try:
             if _runtime is None:
                 _runtime=Runtime(context)
+            elif _runtime.window != context.window:
+                _runtime.idle()
+                if front_preview.is_open(_runtime):
+                    raise ValueError('正面プレビューを閉じてから別のウィンドウで開いてください')
+                _runtime.window = context.window
             if not bpy.app.timers.is_registered(_runtime.timer):
                 # Keep servicing the browser when Blender opens another .blend file.
                 bpy.app.timers.register(_runtime.timer,first_interval=.2,persistent=True)
