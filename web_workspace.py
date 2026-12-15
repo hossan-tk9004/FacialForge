@@ -675,7 +675,14 @@ end try'''
                 if type(patch[key]) is not bool:raise ValueError(key+' はON/OFFで指定してください')
                 c[key]=patch[key]
         strings = ['datasetPath','neutralPath','generationNote','overallMemo',
-                   'capturePrimary','deformPrimary','captureForward','modelMode','manualModel','manualEffort','executionMode']
+                   'capturePrimary','deformPrimary','captureForward','modelMode','manualModel','manualEffort',
+                   'imageModelMode','imageManualModel','imageManualEffort','executionMode']
+        for key in ('modelMode', 'imageModelMode'):
+            if key in patch and patch[key] not in ('AUTO', 'MANUAL'):
+                raise ValueError('モデル選択は自動か手動を指定してください')
+        for key in ('manualEffort', 'imageManualEffort'):
+            if key in patch and patch[key] not in core.MODEL_EFFORTS:
+                raise ValueError('未対応の推論強度です')
         if 'executionMode' in patch:
             if patch['executionMode'] not in ('loopcut','codex'):
                 raise ValueError('未知の実行先です')
@@ -847,7 +854,8 @@ end try'''
             common=dict(pose=pose,neutral_dir=str(Path(self.config['neutralPath']).resolve()),
                 capture_report=self.capture_binding(self.config['neutralPath']),
                 mirror_missing_only=command['action']=='generate',
-                model=core.choose_model(self.config['modelMode'],'REFERENCE_IMAGE',self.config['manualModel'],self.config['manualEffort']))
+                model=core.choose_model(self.config['imageModelMode'],'REFERENCE_IMAGE',
+                                        self.config['imageManualModel'],self.config['imageManualEffort']))
             if self.config.get('tileGeneration',True) and len(angles)>1:
                 sources={a:core.reference_request(dataset,self.config['neutralPath'],pose,a,
                                                  self.config['generationNote'])[0] for a in web_state.ANGLES}
@@ -2283,6 +2291,9 @@ end try'''
         elif action == 'auto_codex':
             self.idle()
             self.codex_path=core.locate_codex()
+            if 'codex' in self.catalog_requests:
+                key, _, worker = self.catalog_requests['codex']
+                self.catalog_requests['codex'] = (key, -float('inf'), worker)
             self.usage_due=True
         elif action == 'send':
             # Steering is restricted to the Forge-owned active job, never another chat.

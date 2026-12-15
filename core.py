@@ -47,15 +47,15 @@ def choose_model(selection_mode, stage, manual_model="gpt-6.2-sol", manual_effor
             match = re.fullmatch(r"gpt-(\d+(?:\.\d+)*)-" + family, row["model"])
             if match:
                 version = tuple(map(int, match[1].split(".")))
-                candidates.append((version, row["model"], row))
+                supported = row["efforts"]
+                candidates.append((not supported or effort in supported, version, row["model"], row))
         if candidates:
-            row = max(candidates, key=lambda item: item[:2])[2]
-            supported = row["efforts"]
-            if supported and effort not in supported:
-                effort = row.get("defaultEffort") or supported[0]
-                if effort not in supported:
-                    effort = supported[0]
-            return row["model"], effort
+            preferred, _, model, row = max(candidates, key=lambda item: item[:3])
+            if not preferred:
+                supported = row["efforts"]
+                default = row.get("defaultEffort")
+                effort = default if default in supported else supported[0]
+            return model, effort
         return fallback, effort
     if selection_mode != "MANUAL" or not manual_model or manual_effort not in MODEL_EFFORTS:
         raise ValueError("Invalid model selection")
@@ -219,6 +219,22 @@ def write_json(path, value):
 def locate_codex():
     windows = sys.platform == "win32"
     name = "codex.exe" if windows else "codex"
+    if windows:
+        powershell = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32/WindowsPowerShell/v1.0/powershell.exe"
+        try:
+            package = subprocess.run(
+                [str(powershell), "-NoProfile", "-NonInteractive", "-Command",
+                 "[Console]::OutputEncoding = [Text.Encoding]::UTF8; "
+                 "(Get-AppxPackage -Name OpenAI.Codex).InstallLocation"],
+                capture_output=True, encoding="utf-8", errors="replace", timeout=5,
+                creationflags=subprocess.CREATE_NO_WINDOW,
+            )
+            for folder in package.stdout.splitlines():
+                binary = Path(folder.strip()) / "app/resources" / name
+                if binary.is_absolute() and binary.is_file():
+                    return str(binary)
+        except (OSError, subprocess.TimeoutExpired):
+            pass
     directories = [Path(entry.strip('"')) for entry in os.get_exec_path()]
     if sys.platform == "darwin":
         directories += [Path("/opt/homebrew/bin"), Path("/usr/local/bin"), Path.home() / ".local/bin"]

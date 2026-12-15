@@ -65,7 +65,14 @@ class Workspace:
             if not isinstance(loaded.get('config'), dict):
                 raise ValueError('workspace の設定形式が不正です。元ファイルを保持して確認してください')
             self.data.update(loaded)
-        self.data['config'].pop('codexPath', None)
+        config = self.data['config']
+        config.pop('codexPath', None)
+        for image, shared, default in (
+            ('imageModelMode', 'modelMode', 'AUTO'),
+            ('imageManualModel', 'manualModel', core.AUTO_MODELS['REFERENCE_IMAGE'][0]),
+            ('imageManualEffort', 'manualEffort', core.AUTO_MODELS['REFERENCE_IMAGE'][1]),
+        ):
+            config.setdefault(image, config.get(shared, default))
         # A generation thread cannot survive a Blender restart. Do not silently retry it.
         for job in self.data['jobs']:
             if job.get('phase') in BUSY:

@@ -98,7 +98,7 @@ const style=document.createElement('style');style.textContent=`.image{cursor:zoo
 style.textContent+=`.poseItem.mirroredPose,.poseItem.mirroredPose.fullyApproved{border-color:#91d5ed;background:#203d4b}.poseItem.mirroredPose.active,.poseItem.mirroredPose.fullyApproved.active{border-color:#c5efff;background:#274c5d;box-shadow:inset 0 0 0 1px #91d5ed}.poseItem.mirroredPose small,.poseItem.mirroredPose.fullyApproved small{color:#b9e7f5}`;
 style.textContent+=`.poseCheckRow{display:flex;align-items:center;gap:6px}.poseCheckRow .poseItem{flex:1;min-width:0}.poseCheckRow input,.poseCheckSpacer{margin:0;width:15px;flex:0 0 15px}.poseItem.active,.poseItem.fullyApproved.active,.poseItem.mirroredPose.active,.poseItem.mirroredPose.fullyApproved.active{outline:3px solid #ffc45c;outline-offset:-5px}`;
 style.textContent+=`.reviewPhoto{position:relative;width:100%;aspect-ratio:1.25;background:#243348;border-radius:4px;overflow:hidden}.reviewPhoto img.image,.referenceFrame img.image{position:absolute;inset:0;width:100%;height:100%;object-fit:contain}.imageLoadMessage{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;gap:6px;font-size:11px;color:#a9c1df}.imageLoadMessage[hidden]{display:none}#sculptBatchBar[hidden]{display:none}.referenceThumb{display:flex;align-items:center;gap:6px;font-size:10px;color:#94a8c1;margin-bottom:6px}.referenceFrame{position:relative;flex:0 0 64px;width:64px;height:64px;overflow:hidden;background:#243348;border-radius:4px}.referenceFrame .imageLoadMessage{flex-direction:column;gap:2px;font-size:10px;text-align:center}.forgeSpinner{display:inline-block;width:15px;height:15px;flex:0 0 15px;border:2px solid #435875;border-top-color:#80b9ff;border-radius:50%;animation:forgeSpin .8s linear infinite}.forgeSpinner[hidden]{display:none}@keyframes forgeSpin{to{transform:rotate(360deg)}}@media(prefers-reduced-motion:reduce){.forgeSpinner{animation-duration:2s}}`;
-style.textContent+=`.editTopGrid{display:grid;grid-template-columns:minmax(0,1.35fr) minmax(390px,1fr);gap:12px;align-items:stretch}.promptColumn{display:flex;flex-direction:column;gap:6px;min-width:0}.promptColumn>label{font-size:11px;color:#b4c5dd}.promptColumn #generationNote{flex:1;min-height:130px;resize:vertical;font-size:12px}.modelChoices{display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:11px}.modelChoices #modelMode{flex:1;min-width:170px}.batchColumn{display:flex;flex-direction:column;gap:5px;min-width:0}.batchRow{display:grid;grid-template-columns:minmax(140px,.9fr) minmax(220px,1.2fr);gap:8px;align-items:end}.batchRow>label{display:flex;align-items:center;gap:4px;font-size:11px;white-space:nowrap}.batchRow #batchSelect{flex:1;width:auto}.batchRow button{width:100%;font-size:12px}.batchInput{display:flex;flex-direction:column;gap:3px;font-size:11px}.batchInput input{width:100%}.optionRow{align-items:start;font-size:11px}.batchOptions{display:flex;flex-direction:column;gap:4px}.batchOptions label{display:flex;align-items:flex-start;gap:3px}.batchOptions input{flex:none}.allBatchButton{background:#a56124;border-color:#c48745}.allBatchButton:hover{background:#bd7730}.generationFooter{border-top:1px solid #33485f;margin-top:8px;padding-top:6px;flex-wrap:nowrap}.approvalSummary{flex:none;display:flex;align-items:center;gap:7px;padding:0 0 8px}.approvalSummary #countLabel{white-space:nowrap;flex:none}.approvalSummary .progress{flex:1;width:auto;max-width:none;min-width:0}.poseApproval{flex:1;min-width:0}.poseApproval .progress{width:100%;min-width:0;margin-top:5px;height:5px}.poseApproval .bar{background:#45b58c}.poseItem.fullyApproved{border-color:#45b58c;background:#14392f}.poseItem.fullyApproved.active{border-color:#69e5b4;background:#205244;box-shadow:inset 0 0 0 1px #69e5b4}.poseItem.fullyApproved small{color:#a7e5cc}.listPanel>h2,.listPanel>.toolbar{flex:none}#poseActions{margin:6px 0}body #upperStage>#editFold{flex-basis:490px!important;min-height:490px!important}@media(max-width:900px){.editTopGrid{grid-template-columns:1fr}.promptColumn #generationNote{min-height:95px}.generationFooter{flex-wrap:wrap}body #upperStage>#editFold{flex-basis:690px!important;min-height:690px!important}}@media(max-width:500px){.batchRow{grid-template-columns:1fr}.batchRow>span:empty{display:none}.optionRow>span{margin-bottom:3px}}`;
+style.textContent+=`.editTopGrid{display:grid;grid-template-columns:minmax(0,1.35fr) minmax(390px,1fr);gap:12px;align-items:stretch}.promptColumn{display:flex;flex-direction:column;gap:6px;min-width:0}.promptColumn>label{font-size:11px;color:#b4c5dd}.promptColumn #generationNote{flex:1;min-height:130px;resize:vertical;font-size:12px}.modelChoices{gap:6px;font-size:11px}.batchColumn{display:flex;flex-direction:column;gap:5px;min-width:0}.batchRow{display:grid;grid-template-columns:minmax(140px,.9fr) minmax(220px,1.2fr);gap:8px;align-items:end}.batchRow>label{display:flex;align-items:center;gap:4px;font-size:11px;white-space:nowrap}.batchRow #batchSelect{flex:1;width:auto}.batchRow button{width:100%;font-size:12px}.batchInput{display:flex;flex-direction:column;gap:3px;font-size:11px}.batchInput input{width:100%}.optionRow{align-items:start;font-size:11px}.batchOptions{display:flex;flex-direction:column;gap:4px}.batchOptions label{display:flex;align-items:flex-start;gap:3px}.batchOptions input{flex:none}.allBatchButton{background:#a56124;border-color:#c48745}.allBatchButton:hover{background:#bd7730}.generationFooter{border-top:1px solid #33485f;margin-top:8px;padding-top:6px;flex-wrap:nowrap}.approvalSummary{flex:none;display:flex;align-items:center;gap:7px;padding:0 0 8px}.approvalSummary #countLabel{white-space:nowrap;flex:none}.approvalSummary .progress{flex:1;width:auto;max-width:none;min-width:0}.poseApproval{flex:1;min-width:0}.poseApproval .progress{width:100%;min-width:0;margin-top:5px;height:5px}.poseApproval .bar{background:#45b58c}.poseItem.fullyApproved{border-color:#45b58c;background:#14392f}.poseItem.fullyApproved.active{border-color:#69e5b4;background:#205244;box-shadow:inset 0 0 0 1px #69e5b4}.poseItem.fullyApproved small{color:#a7e5cc}.listPanel>h2,.listPanel>.toolbar{flex:none}#poseActions{margin:6px 0}body #upperStage>#editFold{flex-basis:490px!important;min-height:490px!important}@media(max-width:900px){.editTopGrid{grid-template-columns:1fr}.promptColumn #generationNote{min-height:95px}.generationFooter{flex-wrap:wrap}body #upperStage>#editFold{flex-basis:690px!important;min-height:690px!important}}@media(max-width:500px){.batchRow{grid-template-columns:1fr}.batchRow>span:empty{display:none}.optionRow>span{margin-bottom:3px}}`;
 style.textContent+=`.generationControlsFold>summary{cursor:pointer;user-select:none;font-weight:600;padding:2px 0 7px;color:#b4c5dd}.generationControlsFold:not([open])>summary{padding-bottom:2px}body #upperStage>#editFold:has(#generationControlsFold:not([open])){flex-basis:350px!important;min-height:350px!important}`;
 // Override historical :has() rules in the prototype; otherwise the upper pane shrinks to zero.
 style.textContent+=`body .shell>#upperStage#upperStage{flex:0 0 var(--upper-height)!important;height:var(--upper-height)!important;overflow-y:auto!important}body #upperStage>#editFold{flex-grow:1!important;flex-shrink:0!important}body #upperStage>#editFold>.workspace{min-height:220px!important}body .shell>.bottom#bottomDock{flex:0 0 var(--dock-height)!important;height:var(--dock-height)!important}body .shell{height:calc(100dvh - 43px)!important;min-height:500px!important}`;
@@ -466,6 +466,8 @@ function renderStatus(){
     $(id).textContent=meshReloadPending?'読み込み中…':'再読み込み';
   }
   $('manualModel').disabled=$('manualEffort').disabled=busy||state.config.modelMode==='AUTO';
+  $('imageModelMode').disabled=busy;
+  $('imageManualModel').disabled=$('imageManualEffort').disabled=busy||state.config.imageModelMode==='AUTO';
   const currentPose=state.selected, counterpart=currentPose.endsWith('Left')?currentPose.slice(0,-4)+'Right':currentPose.endsWith('Right')?currentPose.slice(0,-5)+'Left':'';
   $('copyOppositeSettings').disabled=busy||!state.poses.includes(counterpart);
   $('copyOppositeSettings').title=counterpart&&state.poses.includes(counterpart)?counterpart+'から優先度・厳密さ・造形メモをコピー（左右アングルを交換）':'左右に対のある表情で使用できます';
@@ -592,38 +594,46 @@ function renderSculptStatus(snapshot){
   $('sculptBatchSpinner').hidden=!(runningBatch||job||snapshot?.rigBusy);
 }
 function renderModelChoices(){
-  const config=state.config;
-  const routes=config.executionMode==='loopcut'?['codex','loopcut']:['codex'];
+  renderModelChoice('REFERENCE_IMAGE','codex','imageModelMode','imageManualModel','imageManualEffort');
+  renderModelChoice('MODEL_EDIT',state.config.executionMode,'modelMode','manualModel','manualEffort');
+}
+function modelChoices(stage,route){
   const catalogs=state.modelCatalogs||{};
   const choices=new Map();
-  for(const route of routes){
-    for(const row of catalogs[route]||[]){
-      const entry=choices.get(row.model)||{name:row.displayName, routes:[], efforts:new Set(), unrestricted:false};
-      entry.routes.push(route==='codex'?'Codex':'Loopcut');
-      for(const effort of row.efforts)entry.efforts.add(effort);
-      if(!row.efforts.length)entry.unrestricted=true;
-      choices.set(row.model,entry);
-    }
+  const routes=stage==='MODEL_EDIT'&&route==='loopcut'?['codex','loopcut']:[route];
+  for(const source of routes){
+    for(const row of catalogs[source]||[])choices.set(row.model,{...row,route:source});
   }
-  const menu=$('manualModel');
-  const selectedModel=config.manualModel||'';
-  const placeholder=routes.some(route=>state.modelCatalogStatus?.[route]==='loading')?'モデル一覧を取得中…':'利用可能なモデルを取得できません';
-  const options=[...choices].map(([id,row])=>`<option value="${esc(id)}">${esc(row.name)}${routes.length>1?' · '+row.routes.join(' / '):''}</option>`);
-  if(!choices.has(selectedModel)){
-    options.unshift(`<option value="${esc(selectedModel)}" disabled>${esc(selectedModel?selectedModel+'（'+placeholder+'／一覧に未掲載）':placeholder)}</option>`);
+  return choices;
+}
+function renderModelChoice(stage,route,modeKey,modelKey,effortKey){
+  const config=state.config;
+  const choices=modelChoices(stage,route);
+  const menu=$(modelKey);
+  const selectedModel=config[modelKey]||'';
+  const statuses=state.modelCatalogStatus||{};
+  const loading=statuses[route]==='loading'||(stage==='MODEL_EDIT'&&statuses.codex==='loading');
+  const placeholder=loading?'モデル一覧を取得中…':choices.size?'現在の一覧に未掲載':'モデル一覧を取得できません';
+  const options=[...choices.values()].map(row=>{
+    const source=stage==='MODEL_EDIT'?` · ${row.route==='codex'?'Codex':'Loopcut'}`:'';
+    return `<option value="${esc(row.model)}">${esc(row.displayName+source)}</option>`;
+  });
+  const entry=choices.get(selectedModel);
+  if(!entry){
+    options.unshift(`<option value="${esc(selectedModel)}" disabled>${esc(selectedModel?selectedModel+'（'+placeholder+'）':placeholder)}</option>`);
   }
   const html=options.join('');
   if(menu._modelOptions!==html){menu.innerHTML=html;menu._modelOptions=html;}
   if(menu.value!==selectedModel)menu.value=selectedModel;
-  const entry=choices.get(selectedModel);
-  const levels=entry&&!entry.unrestricted?[...entry.efforts]:['low','medium','high','xhigh','max','ultra','minimal','none'];
-  const effort=$('manualEffort');
+  const levels=entry?.efforts.length?entry.efforts:['low','medium','high','xhigh','max','ultra','minimal','none'];
+  const effort=$(effortKey);
   const labels={low:'低',medium:'中',high:'高',xhigh:'最高',max:'Max',ultra:'Ultra',minimal:'最小',none:'なし'};
   const effortHTML=levels.map(level=>`<option value="${esc(level)}">${labels[level]}</option>`).join('');
   if(effort._modelOptions!==effortHTML){effort.innerHTML=effortHTML;effort._modelOptions=effortHTML;}
-  effort.value=config.manualEffort;
-  const auto=state.automaticModels;
-  if(auto)$('modelMode').options[0].textContent=`自動 · 画像 ${auto.REFERENCE_IMAGE.join(' / ')} · 造形 ${auto.MODEL_EDIT.join(' / ')}`;
+  effort.value=config[effortKey];
+  const mode=$(modeKey), auto=state.automaticModels?.[stage];
+  mode.value=config[modeKey]||'AUTO';
+  mode.options[0].textContent=auto?`自動 · ${auto[0]} / ${labels[auto[1]]||auto[1]}`:'自動';
 }
 function initializeGenerationFold(snapshot){
   if(!snapshot.poses)return;
@@ -669,7 +679,7 @@ function applySnapshot(next){
   selected=state.selected;
   renderShapeOptions();renderStatus();renderList();updateReviewCards();renderMeshes();
   if(editing||Object.keys(draft).length||profileDraft){updateReferencePhotos();return;}
-  for(const key of ['workFolder','datasetPath','neutralPath','generationNote','overallMemo','modelMode','manualModel','manualEffort','captureForward','executionMode'])$(key).value=key==='workFolder'?(workFolderDraft??(state.projectStatus?.status==='missing'?'':state.config.workFolder||'')):state.config[key]??'';
+  for(const key of ['workFolder','datasetPath','neutralPath','generationNote','overallMemo','captureForward','executionMode'])$(key).value=key==='workFolder'?(workFolderDraft??(state.projectStatus?.status==='missing'?'':state.config.workFolder||'')):state.config[key]??'';
   $('symmetryMode').checked=!!state.config.symmetry;
   $('tileGeneration').checked=state.config.tileGeneration!==false;
   $('neutralResolution').value=state.config.neutralResolution;
@@ -720,7 +730,7 @@ function syncWorkspaceRecovery(snapshot){
 workspaceRecoveryButton.onclick=()=>$('workspaceRecovery').showModal();
 $('recoverPickFolder').onclick=()=>{ $('workspaceRecoveryError').textContent=''; act('pick_work_folder'); };
 $('recoverDefaultFolder').onclick=()=>{ $('workspaceRecoveryError').textContent=''; act('open_default_workspace'); };
-for(const key of ['datasetPath','neutralPath','generationNote','overallMemo','modelMode','manualModel','manualEffort','deformPrimary','captureForward','executionMode'])$(key).addEventListener('change',()=>configEdit(key,$(key).value));
+for(const key of ['datasetPath','neutralPath','generationNote','overallMemo','deformPrimary','captureForward','executionMode'])$(key).addEventListener('change',()=>configEdit(key,$(key).value));
 $('characterName').onchange=async()=>{
   const name=$('characterName').value;
   $('newCharacter').style.display=name?'none':'';
@@ -744,15 +754,34 @@ $('duplicateCharacter').onclick=async()=>{
   try{await act('duplicate_character',{name});}
   finally{delete button.dataset.pending;renderStatus();}
 };
-$('manualModel').addEventListener('change',()=>{
-  renderModelChoices();
-  const menu=$('manualEffort');
-  if(!menu.value&&menu.options.length){
-    menu.value=[...menu.options].some(option=>option.value==='medium')?'medium':menu.options[0].value;
-    configEdit('manualEffort',menu.value);
-  }
-});
-$('executionMode').addEventListener('change',renderStatus);
+for(const [mode,model,effort,preferred] of [
+  ['imageModelMode','imageManualModel','imageManualEffort','medium'],
+  ['modelMode','manualModel','manualEffort','high'],
+]){
+  const saveEffort=()=>configEdit(effort,$(effort).value);
+  const ensureEffort=()=>{
+    const menu=$(effort);
+    if(!menu.value&&menu.options.length){
+      menu.value=[...menu.options].some(option=>option.value===preferred)?preferred:menu.options[0].value;
+      saveEffort();
+    }
+  };
+  $(mode).onchange=()=>{configEdit(mode,$(mode).value);ensureEffort();renderStatus();};
+  $(model).onchange=()=>{
+    const value=$(model).value;
+    if(model==='manualModel'){
+      const route=state.config.executionMode;
+      const choice=modelChoices('MODEL_EDIT',route).get(value);
+      if(choice&&choice.route!==route){
+        configEdit('executionMode',choice.route);
+        $('executionMode').value=choice.route;
+      }
+    }
+    configEdit(model,value);renderModelChoices();ensureEffort();renderStatus();
+  };
+  $(effort).onchange=saveEffort;
+}
+$('executionMode').addEventListener('change',()=>{renderModelChoices();renderStatus();});
 $('useBlenderSkill').onchange=()=>configEdit('useBlenderSkill',$('useBlenderSkill').checked);
 $('previewExpression').onchange=()=>configEdit('previewExpression',$('previewExpression').checked);
 $('generationNote').oninput=()=>configEdit('generationNote',$('generationNote').value);
@@ -761,7 +790,6 @@ for(const id of ['sculptLeftToRight','sculptRightToLeft'])$(id).onchange=()=>{co
 $('poseSculptSymmetry').onchange=()=>{const flags=state.config.sculptMirrorPoses||Object.fromEntries(Object.keys(state.sculptSymmetryTargets||{}).map(p=>[p,true]));configEdit('sculptMirrorPoses',{...flags,[selected]:$('poseSculptSymmetry').checked});syncSculptSymmetry();};
 $('symmetryMode').onchange=()=>configEdit('symmetry',$('symmetryMode').checked);
 $('tileGeneration').onchange=()=>configEdit('tileGeneration',$('tileGeneration').checked);
-$('modelMode').addEventListener('change',()=>{$('manualModel').disabled=$('manualEffort').disabled=$('modelMode').value==='AUTO';});
 $('neutralResolution').onchange=()=>configEdit('neutralResolution',+$('neutralResolution').value);
 $('expressionFeedback').oninput=()=>changeProfile(p=>p.feedback=$('expressionFeedback').value);
 $('modelMemo').oninput=()=>changeProfile(p=>p.memo=$('modelMemo').value);
