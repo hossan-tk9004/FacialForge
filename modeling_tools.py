@@ -223,6 +223,25 @@ def check_deformation(folder, target=None, **options):
     return mesh_data(folder, target).check(**options)
 
 
+def scratch(folder, target=None):
+    """Temporary per-mesh calculations owned by the current sculpt run."""
+    import bpy
+    from pathlib import Path
+    from . import codex_sculpt
+
+    job = codex_sculpt._job
+    if not job or Path(folder).resolve() != job['folder'].resolve():
+        raise ValueError('No matching active BlenderMCP job')
+    obj, key, _, manifest = _object(folder, target)
+    nonce = manifest.get('codex_nonce')
+    if (not nonce or nonce != job['manifest'].get('codex_nonce')
+            or nonce != bpy.context.scene.get(codex_sculpt.MARKER)
+            or manifest.get('operation') != 'live_expression_sculpt'
+            or manifest.get('quality_review') or manifest.get('symmetry_transfer')):
+        raise ValueError('Expected the active BlenderMCP sculpt scene')
+    return job.setdefault('scratch', {}).setdefault((obj.name, obj.data.session_uid, key), {})
+
+
 def write_candidate(folder, positions, *, affected, protected=(), target=None):
     """Validate and write only this job's candidate, restoring it on write failure."""
     import bpy
@@ -287,6 +306,7 @@ print(ff.inspect_target(folder))
 追加調査は必要な部位に絞る。bounds=[[xmin,ymin,zmin],[xmax,ymax,zmax]] はメッシュのローカル座標、target=は変形対象メッシュ名。weld=True は同一Basis座標を解析上だけ接続扱いにする。
 各Python呼び出しで必要に応じて m=ff.mesh_data(folder) を使い、m.basis / m.current / m.source（旧版がなければNone）、m.edges / m.triangles、m.components(weld=True)、m.region(bounds=..., component=..., weld=True) をBlender内の計算に使う。配列・隣接関係・全頂点は出力せず、必要な集計や少数の例だけを返す。
 指定キーへの書き込みは直接代入せず print(ff.write_candidate(folder, 候補配列, affected=編集許可範囲, protected=保護範囲)) を使う。範囲は頂点ID配列またはブールマスク。補助メッシュではtarget=対象名を指定する。保護範囲の検査と書き込み後の読み戻しを行う。
-造形の判断と指定キーへの反映は今回の担当。候補の数値検査は m.check(positions=候補配列) または反映後に ff.check_deformation(folder) を使う。面の反転候補などは目安。局所に懸念があれば bounds（最大5000三角形）を指定し intersections=True で新規の面交差候補を確認できる。
-部位と保護範囲が把握できたら指定キーを編集する。調査や厳密な自己交差検査を繰り返して造形を先送りしない。未確認の見た目は独立品質チェックに引き継ぐ。
+各呼出で s=ff.scratch(folder)（補助はtarget=指定）を取得。解析した領域・マスク・候補配列をこの辞書に残し、同じ計算コードを再送せず差分だけ調整する。Blenderオブジェクトは入れない。中断・終了で破棄されるため再開時は現在のキーから必要分だけ再計算する。
+部位と保護範囲を特定したら m.check(positions=候補配列) で移動範囲・面反転・潰れ・過伸長を確認し、問題がなければ同じ呼出で直ちに書き込む。交差の網羅検査・中間強度の試算を先行しない。
+write_candidateの返値が基本検査と読み戻しの結果。正常なら再検査・微調整を繰り返さず、全対象の反映後に終了する。具体的な破綻や指示漏れだけ局所修正し、必要時のみ ff.check_deformation(folder) を使う。未確認箇所は部位と懸念を明記し独立5方向品質チェックに引き継ぐ。
 '''
