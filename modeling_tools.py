@@ -1,4 +1,18 @@
-"""Read-only access to the prepared expression meshes, for BlenderMCP sculpting."""
+"""Mesh analysis and guarded candidate writes, for BlenderMCP sculpting."""
+
+
+def _selection(vertices, vertex_count):
+    import numpy as np
+
+    selected = np.asarray(vertices)
+    if selected.dtype.kind == 'b' and selected.shape == (vertex_count,):
+        return np.flatnonzero(selected)
+    if selected.shape == (0,):
+        return np.empty(0, dtype=np.int32)
+    if (selected.ndim != 1 or selected.dtype.kind not in 'iu'
+            or selected.min() < 0 or selected.max() >= vertex_count):
+        raise ValueError('Expected valid vertex indices or a mask for every vertex')
+    return selected.astype(np.intp)
 
 
 def _coordinates(key):
@@ -166,7 +180,7 @@ def _object(folder, target=None):
     if (obj is None or obj.type != 'MESH' or obj.mode != 'OBJECT' or not len(obj.data.vertices)
             or not obj.data.shape_keys or not obj.data.shape_keys.key_blocks.get(key_name)):
         raise ValueError('対象メッシュまたは編集キーが見つからないか、オブジェクトモードではありません')
-    return obj, key_name, (manifest.get('revision') or {}).get('source_key'), manifest.get('framing') or {}
+    return obj, key_name, (manifest.get('revision') or {}).get('source_key'), manifest
 
 
 def mesh_data(folder, target=None):
@@ -179,7 +193,8 @@ def inspect_target(folder, target=None, *, bounds=None, weld=False, limit=8):
     """Summarize one target and the largest components in the selected Basis box."""
     import numpy as np
 
-    obj, key, source, framing = _object(folder, target)
+    obj, key, source, manifest = _object(folder, target)
+    framing = manifest.get('framing') or {}
     mesh = MeshData(obj, key, source)
     ids = mesh.components(weld)
     selected = mesh.region(bounds)
@@ -208,6 +223,58 @@ def check_deformation(folder, target=None, **options):
     return mesh_data(folder, target).check(**options)
 
 
+def write_candidate(folder, positions, *, affected, protected=(), target=None):
+    """Validate and write only this job's candidate, restoring it on write failure."""
+    import bpy
+    import numpy as np
+    from . import codex_sculpt, native_sculpt
+
+    obj, name, source, manifest = _object(folder, target)
+    if (manifest.get('execution_route') != 'codex_blender_mcp' or not manifest.get('codex_nonce')
+            or bpy.context.scene.get(codex_sculpt.MARKER) != manifest['codex_nonce']):
+        raise ValueError('The active scene does not match the BlenderMCP job')
+    keys = obj.data.shape_keys
+    key = keys.key_blocks[name]
+    if (manifest.get('operation') != 'live_expression_sculpt' or manifest.get('quality_review')
+            or manifest.get('symmetry_transfer') or key == keys.reference_key or key.relative_key != keys.reference_key
+            or name not in manifest.get('ignored_new_keys', {}).get(obj.name, [])):
+        raise ValueError('Only the prepared sculpt candidate can be written')
+    mesh = MeshData(obj, name, source)
+    guard = native_sculpt.source_guard(bpy.context, manifest['ignored_new_keys'])
+    if not native_sculpt.same_guard(guard, manifest['source_guard']):
+        raise ValueError('The scene or protected shape keys changed since sculpt preparation')
+    candidate = np.asarray(positions, dtype=float)
+    if candidate.shape != mesh.current.shape or not np.isfinite(candidate).all():
+        raise ValueError('Expected finite coordinates for every vertex')
+    if np.abs(candidate).max() > np.finfo(np.float32).max:
+        raise ValueError('Candidate coordinates exceed Blender precision')
+    candidate = np.ascontiguousarray(candidate, dtype=np.float32)
+    before = np.ascontiguousarray(mesh.current, dtype=np.float32)
+    allowed = np.zeros(len(before), dtype=bool)
+    allowed[_selection(affected, len(before))] = True
+    allowed[_selection(protected, len(before))] = False
+    changed = np.any(candidate != before, axis=1)
+    if np.any(changed & ~allowed):
+        raise ValueError(f'Candidate changes {int(np.count_nonzero(changed & ~allowed))} protected vertices')
+    checks = mesh.check(candidate)
+    metrics = {k: checks[k] for k in ('moved_vertices', 'max_world_displacement', 'edge_stretch_over_3',
+                                      'collapsed_faces', 'reversed_face_candidates')}
+    if changed.any():
+        try:
+            key.data.foreach_set('co', candidate.ravel())
+            keys.update_tag()
+            bpy.context.view_layer.update()
+            if not np.array_equal(_coordinates(key), candidate):
+                raise RuntimeError('Candidate readback did not match')
+            native_sculpt.geometry(manifest,bpy.context.scene)
+        except Exception:
+            key.data.foreach_set('co', before.ravel())
+            keys.update_tag()
+            bpy.context.view_layer.update()
+            raise
+    return dict(key=name, written_vertices=int(np.count_nonzero(changed)), **metrics)
+
+
 def prompt_section(folder):
     if folder is None:
         return ''
@@ -219,6 +286,7 @@ folder = {str(folder)!r}
 print(ff.inspect_target(folder))
 追加調査は必要な部位に絞る。bounds=[[xmin,ymin,zmin],[xmax,ymax,zmax]] はメッシュのローカル座標、target=は変形対象メッシュ名。weld=True は同一Basis座標を解析上だけ接続扱いにする。
 各Python呼び出しで必要に応じて m=ff.mesh_data(folder) を使い、m.basis / m.current / m.source（旧版がなければNone）、m.edges / m.triangles、m.components(weld=True)、m.region(bounds=..., component=..., weld=True) をBlender内の計算に使う。配列・隣接関係・全頂点は出力せず、必要な集計や少数の例だけを返す。
+指定キーへの書き込みは直接代入せず print(ff.write_candidate(folder, 候補配列, affected=編集許可範囲, protected=保護範囲)) を使う。範囲は頂点ID配列またはブールマスク。補助メッシュではtarget=対象名を指定する。保護範囲の検査と書き込み後の読み戻しを行う。
 造形の判断と指定キーへの反映は今回の担当。候補の数値検査は m.check(positions=候補配列) または反映後に ff.check_deformation(folder) を使う。面の反転候補などは目安。局所に懸念があれば bounds（最大5000三角形）を指定し intersections=True で新規の面交差候補を確認できる。
 部位と保護範囲が把握できたら指定キーを編集する。調査や厳密な自己交差検査を繰り返して造形を先送りしない。未確認の見た目は独立品質チェックに引き継ぐ。
 '''
