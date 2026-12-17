@@ -144,15 +144,20 @@ class MeshData:
         return result
 
     def _intersections(self, before, after, tri_ids):
+        if len(tri_ids) > 5000:
+            raise ValueError('Use a smaller bounds box for intersection checks (maximum 5000 triangles)')
+        if not len(tri_ids):
+            return dict(new_polygon_pairs=0, example_pairs=[])
+        overlaps = self._overlap_query(before, tri_ids)
+        pairs = overlaps(after) - overlaps(before)
+        return dict(new_polygon_pairs=len(pairs), example_pairs=sorted(pairs)[:8])
+
+    def _overlap_query(self, before, tri_ids=slice(None)):
         import numpy as np
         from mathutils.bvhtree import BVHTree
 
-        if len(tri_ids) > 5000:
-            raise ValueError('Use a smaller bounds box for intersection checks (maximum 5000 triangles)')
         _, coincident = np.unique(before, axis=0, return_inverse=True)
         triangles = self.triangles[tri_ids]
-        if not len(triangles):
-            return dict(new_polygon_pairs=0, example_pairs=[])
         seam_ids = [set(row) for row in coincident.reshape(-1)[triangles].tolist()]
         polygons = self.triangle_faces[tri_ids].tolist()
 
@@ -161,8 +166,39 @@ class MeshData:
             return {tuple(sorted((polygons[a], polygons[b]))) for a, b in tree.overlap(tree)
                     if a < b and polygons[a] != polygons[b] and seam_ids[a].isdisjoint(seam_ids[b])}
 
-        pairs = overlaps(after) - overlaps(before)
-        return dict(new_polygon_pairs=len(pairs), example_pairs=sorted(pairs)[:8])
+        return overlaps
+
+    def contacts(self, positions=None, *, edit=False):
+        """Summarize new polygon contacts in this mesh for independent review."""
+        from collections import Counter
+        import numpy as np
+
+        end = self.current if positions is None else np.asarray(positions, dtype=float)
+        if end.shape != self.basis.shape or not np.isfinite(end).all():
+            raise ValueError('Expected finite coordinates for every vertex')
+        if not len(self.triangles):
+            return dict(half=0, full=0, groups=[])
+        overlaps = self._overlap_query(self.basis)
+        neutral = overlaps(self.basis)
+        components = self.components(weld=True)
+        face_components = np.zeros(int(self.triangle_faces.max()) + 1, dtype=np.int32)
+        face_components[self.triangle_faces] = components[self.triangles[:, 0]]
+        summary = {}
+        groups = Counter()
+        for label, weight in [('half', .5), ('full', 1.)]:
+            points = (self.basis + end) * .5 if weight == .5 else end
+            pairs = overlaps(points) - neutral
+            summary[label] = len(pairs)
+            if edit and self.source is not None:
+                prior = (self.basis + self.source) * .5 if weight == .5 else self.source
+                pairs -= overlaps(prior)
+                summary['added_' + label] = len(pairs)
+            counts = Counter(tuple(sorted((int(face_components[u]), int(face_components[v]))))
+                             for u, v in pairs)
+            summary['between_' + label] = sum(n for (a, b), n in counts.items() if a != b)
+            groups |= counts
+        summary['groups'] = sorted(groups.items(), key=lambda row: (-row[1], row[0]))[:3]
+        return summary
 
 
 def _object(folder, target=None):

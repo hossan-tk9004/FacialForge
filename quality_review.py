@@ -115,6 +115,17 @@ def prepare(context,p,parent_folder):
     manifest['initial_key_hashes']=native_sculpt.geometry(manifest,context.scene)[1]
     manifest['quality_guard']=protected_state(context,manifest)
     manifest['quality_previous_findings']=''
+    if original.get('execution_route') == 'codex_blender_mcp' and not original.get('symmetry_transfer'):
+        # Re-evaluate the actual key after cleanup or a previous review's corrections.
+        from .modeling_tools import MeshData
+        revision = original.get('revision') or {}
+        reports = manifest['quality_contacts'] = {}
+        for name in original['deformation_targets']:
+            try:
+                mesh = MeshData(context.scene.objects[name], original['shape_key'], revision.get('source_key'))
+                reports[name] = mesh.contacts(edit=revision.get('mode') == 'edit')
+            except (ValueError, RuntimeError, OverflowError, MemoryError, KeyError) as exc:
+                reports[name] = dict(unavailable=type(exc).__name__)
     if original.get('quality_review'):
         try:manifest['quality_previous_findings']=json.loads((parent/'quality-review.json').read_text(encoding='utf-8')).get('notes','')
         except (OSError,ValueError):pass
@@ -146,6 +157,9 @@ def inputs_valid(manifest):
 
 def prompt(manifest):
     pose=manifest['reference_profile']['pose_id'];folder=manifest['quality_folder'] if 'quality_folder' in manifest else ''
+    contacts = ''
+    if manifest.get('execution_route') == 'codex_blender_mcp' and manifest.get('quality_contacts'):
+        contacts = 'メッシュ内の新規交差候補（50%/100%、betweenは別部品間、groupsは部品ペア別ピーク。個別修正はaddedの増分を重点確認）。接触を含むので件数だけで修正・不合格にしない。5方向で実際の貫通を確認する。' + json.dumps(manifest['quality_contacts'],ensure_ascii=False) + '\n'
     return f'''Facial Forge — 独立した造形後確認担当。別担当が作成した表情 {pose} を点検する。
 造形担当の会話は引き継がない。作業シーン: {manifest['source_scene']}。編集できるのは {manifest['deformation_targets']} の既存キー {manifest['shape_key']} の座標だけ。
 画像1 completed-five: 造形後の5方向。画像2 neutral-five: キャラクター自身のNeutral。どちらも上段左からfront / left_45 / right_45、下段左からleft_90 / right_90 / 空欄。
@@ -171,7 +185,7 @@ quality_review.record_review({folder!r},status='not_assessed',observed_angles=[]
 {manifest.get('additional_instructions','')}
 前回確認の指摘:
 {manifest.get('quality_previous_findings','')}
-{blender_skills.section(manifest,'review')}
+{contacts}{blender_skills.section(manifest,'review')}
 {'Basisと比べた読み取り専用の幾何診断（自動不合格や自動修復の指示ではない）:'+json.dumps(manifest.get('skill_diagnostics',{}),ensure_ascii=False) if manifest.get('blender_skills',{}).get('enabled') else ''}
 '''
 
