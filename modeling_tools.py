@@ -273,13 +273,24 @@ def scratch(folder, target=None):
     if (not nonce or nonce != job['manifest'].get('codex_nonce')
             or nonce != bpy.context.scene.get(codex_sculpt.MARKER)
             or manifest.get('operation') != 'live_expression_sculpt'
-            or manifest.get('quality_review') or manifest.get('symmetry_transfer')):
+            or manifest.get('symmetry_transfer')
+            or bool(manifest.get('quality_review')) != bool(job['manifest'].get('quality_review'))
+            or key != job['manifest']['shape_key']):
         raise ValueError('Expected the active BlenderMCP sculpt scene')
     return job.setdefault('scratch', {}).setdefault((obj.name, obj.data.session_uid, key), {})
 
 
 def write_candidate(folder, positions, *, affected, protected=(), target=None):
     """Validate and write only this job's candidate, restoring it on write failure."""
+    return _write(folder, positions, affected, protected, target, review=False)
+
+
+def write_review(folder, positions, *, affected, protected=(), target=None):
+    """Apply one scoped correction per mesh against the reviewed capture."""
+    return _write(folder, positions, affected, protected, target, review=True)
+
+
+def _write(folder, positions, affected, protected, target, review):
     import bpy
     import numpy as np
     from . import codex_sculpt, native_sculpt
@@ -290,10 +301,20 @@ def write_candidate(folder, positions, *, affected, protected=(), target=None):
         raise ValueError('The active scene does not match the BlenderMCP job')
     keys = obj.data.shape_keys
     key = keys.key_blocks[name]
-    if (manifest.get('operation') != 'live_expression_sculpt' or manifest.get('quality_review')
+    if (manifest.get('operation') != 'live_expression_sculpt' or bool(manifest.get('quality_review')) != review
             or manifest.get('symmetry_transfer') or key == keys.reference_key or key.relative_key != keys.reference_key
             or name not in manifest.get('ignored_new_keys', {}).get(obj.name, [])):
         raise ValueError('Only the prepared sculpt candidate can be written')
+    if review:
+        from . import quality_review
+        scratch(folder, target)
+        active = codex_sculpt._job['manifest']
+        if (active.get('quality_read_only') or manifest.get('quality_read_only')
+                or not quality_review.protected_ok(bpy.context, active)):
+            raise ValueError('Read-only review or changed protected state')
+        hashes = native_sculpt.geometry(active, bpy.context.scene)[1]
+        if hashes[obj.name] != active['quality_capture_hashes'][obj.name]:
+            raise ValueError('Key already changed since capture. Verify and request recapture.')
     mesh = MeshData(obj, name, source)
     guard = native_sculpt.source_guard(bpy.context, manifest['ignored_new_keys'])
     if not native_sculpt.same_guard(guard, manifest['source_guard']):
@@ -327,7 +348,49 @@ def write_candidate(folder, positions, *, affected, protected=(), target=None):
             keys.update_tag()
             bpy.context.view_layer.update()
             raise
+    if review and changed.any():
+        codex_sculpt._job.setdefault('review_changes', {})[obj.name] = dict(
+            vertices=int(changed.sum()), local_bounds=_bounds(mesh.current[changed]))
     return dict(key=name, written_vertices=int(np.count_nonzero(changed)), **metrics)
+
+
+def texture_rgb(folder, image_name, loops, *, target=None):
+    """Sample active UV corners, retaining only a small per-job image. Never scale the original."""
+    import bpy
+    import numpy as np
+    state = scratch(folder, target)
+    obj, _, _, _ = _object(folder, target)
+    mesh = obj.data
+    image = bpy.data.images.get(image_name)
+    uv = mesh.uv_layers.active
+    if (not image or image.source != 'FILE' or image.is_dirty or not uv or not min(image.size)
+            or not any(node.type == 'TEX_IMAGE' and node.image == image
+                       for slot in obj.material_slots if slot.material
+                       and slot.material.node_tree for node in slot.material.node_tree.nodes)):
+        raise ValueError('Unsupported texture or UVs. Use mesh geometry instead.')
+    ids = _selection(loops, len(mesh.loops))
+    token = ('texture_rgb', image.session_uid)
+    if token not in state:
+        copy = image.copy()
+        try:
+            w, h = image.size
+            scale = min(1., 1024 / max(w, h))
+            if scale < 1:
+                copy.scale(max(1, round(w*scale)), max(1, round(h*scale)))
+            w, h = copy.size
+            if min(w, h) < 1 or max(w, h) > 1024:
+                raise ValueError('Texture preview unavailable')
+            pixels = np.empty(w*h*4, dtype=np.float32)
+            copy.pixels.foreach_get(pixels)
+            state[token] = pixels.reshape(h, w, 4)
+        finally:
+            bpy.data.images.remove(copy)
+    pixels = state[token]
+    coords = np.empty(len(mesh.loops)*2, dtype=np.float32)
+    uv.data.foreach_get('uv', coords)
+    xy = coords.reshape(-1, 2)[ids] % 1.
+    x, y = (xy * pixels.shape[1::-1]).astype(int).T
+    return pixels[y, x, :3]
 
 
 def prompt_section(folder):

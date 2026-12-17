@@ -127,7 +127,11 @@ def prepare(context,p,parent_folder):
             except (ValueError, RuntimeError, OverflowError, MemoryError, KeyError) as exc:
                 reports[name] = dict(unavailable=type(exc).__name__)
     if original.get('quality_review'):
-        try:manifest['quality_previous_findings']=json.loads((parent/'quality-review.json').read_text(encoding='utf-8')).get('notes','')
+        try:
+            receipt=json.loads((parent/'quality-review.json').read_text(encoding='utf-8'))
+            manifest['quality_previous_findings']=receipt.get('notes','')
+            if original.get('execution_route')=='codex_blender_mcp':
+                manifest['previous_changes']=receipt.get('changes',{})
         except (OSError,ValueError):pass
     core.write_json(path/'sculpt.json',manifest)
     if manifest.get('blender_skills',{}).get('enabled'):
@@ -153,6 +157,25 @@ def inputs_valid(manifest):
         sources=manifest['quality_sources']
         return set(sources['neutral'])==set(weights_core.ANGLES) and all(weights_core.sha(row['image'])==row['image_sha256'] for row in [*sources['neutral'].values(),sources['front']])
     except (OSError,KeyError,TypeError):return False
+
+
+def _review_tools(manifest, folder):
+    if manifest.get('execution_route') != 'codex_blender_mcp':
+        return ''
+    if manifest.get('quality_round',1)>1:
+        focus='再確認。5方向全体を見て前回の指摘と修正による新たな破綻を重点確認。解消済みの解析は反復しない。修正範囲（ローカル）: '+json.dumps(manifest.get('previous_changes',{}),ensure_ascii=False)
+    else:
+        focus='初回確認。まず5方向を見て、見える問題と具体的な疑いに調査を絞る。'
+    write = ('最終確認は読み取り専用。' if manifest.get('quality_read_only') else
+             '修正時は直接代入せず ff.write_review(folder, 全頂点の修正後座標, affected=変更許可頂点ID) で対象ごとに一度だけ反映。保護・読み戻し・基本検査を行う。修正後は再撮影に渡す。')
+    return f'''{focus}
+from {__package__} import modeling_tools as ff
+folder={folder!r}
+s=ff.scratch(folder)
+m=ff.mesh_data(folder)
+各呼出で同じsに解析配列や関数を保存・再利用。補助はtarget=メッシュ名。m.basis/current/edges/triangles/triangle_faces、m.components(weld=True)、ff.inspect_target(folder,weld=True,limit=3)を利用。座標更新時はmを再取得。
+交差集計は提供済み。全体の再解析や数合わせは不要。局所修正案は m.check(positions=候補配列) で確認。明確な問題が解消したら微調整を続けない。頂点一覧や配列の出力は避け、集計と少数の例だけを返す。{write}
+'''
 
 
 def prompt(manifest):
@@ -185,7 +208,7 @@ quality_review.record_review({folder!r},status='not_assessed',observed_angles=[]
 {manifest.get('additional_instructions','')}
 前回確認の指摘:
 {manifest.get('quality_previous_findings','')}
-{contacts}{blender_skills.section(manifest,'review')}
+{_review_tools(manifest,folder)}{contacts}{blender_skills.section(manifest,'review')}
 {'Basisと比べた読み取り専用の幾何診断（自動不合格や自動修復の指示ではない）:'+json.dumps(manifest.get('skill_diagnostics',{}),ensure_ascii=False) if manifest.get('blender_skills',{}).get('enabled') else ''}
 '''
 
@@ -201,6 +224,9 @@ def record_review(folder,status,observed_angles,notes):
     if changed and manifest.get('quality_read_only'):status='needs_review'
     elif changed:status='recapture_required'
     report=dict(status=status,observed_angles=observed_angles,notes=notes,geometry_hashes=hashes,changed=changed)
+    job=codex_sculpt._job
+    if changed and job and path.resolve()==job['folder'].resolve() and job.get('review_changes'):
+        report['changes']=job['review_changes']
     core.write_json(path/'quality-review.json',report);return report
 
 

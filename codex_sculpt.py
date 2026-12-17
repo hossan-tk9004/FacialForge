@@ -1,6 +1,7 @@
 """Codex modelling via its configured Blender MCP, with per-call instance guards.
 No bpy access on the worker thread. Native Loopcut transport is not used.
 """
+import ast
 import json
 import os
 from pathlib import Path
@@ -136,11 +137,25 @@ def tool_output(response):
     return not failed, output or ('Blender execution failed.' if failed else 'OK')
 
 
-def limit_tool_output(output):
-    if len(output) <= MAX_TOOL_OUTPUT:
+def limit_tool_output(output, limit=MAX_TOOL_OUTPUT):
+    if len(output) <= limit:
         return output
     marker = '\n[Output shortened. Request a smaller selection or a summary.]\n'
-    return output[:MAX_TOOL_OUTPUT - len(marker) - 1000] + marker + output[-1000:]
+    tail = min(1000,limit//3)
+    return output[:limit - len(marker) - tail] + marker + output[-tail:]
+
+
+TEXTURE_HINT = ('通常は形状から解析。画像の直接pixelsアクセスは禁止。必要時だけ '
+                'from FacialForge import modeling_tools as ff を使い ff.texture_rgb(folder,画像名,面コーナーID配列) '
+                'でアクティブUVの縮小RGBを一括取得。未対応なら形状で続行。')
+
+
+def direct_pixels(code):
+    try:
+        tree = ast.parse(code)
+    except SyntaxError:
+        return False
+    return any(isinstance(n, ast.Attribute) and n.attr=='pixels' for n in ast.walk(tree))
 
 
 def prompt(manifest,resuming=False,folder=None):
@@ -225,7 +240,19 @@ class Worker(core.Probe):
         self.updates.put(dict(self.report))
 
     def mcp_call(self,code):
-        return self.control.rpc('mcpServer/tool/call',dict(threadId=self.control_thread,server=self.server,tool=self.execute_tool,arguments={'code':code}))
+        method='mcpServer/tool/call'
+        try:
+            return self.control.rpc(method,dict(threadId=self.control_thread,server=self.server,tool=self.execute_tool,arguments={'code':code}))
+        except TimeoutError:
+            # One outstanding control request. A late Blender write may already have succeeded.
+            request_id=self.control.counter
+            self.update('modelling',late_reply_id=request_id)
+            try:
+                return self.control.wait_reply(request_id,method,60)
+            except InterruptedError:
+                raise
+            except (RuntimeError, OSError) as exc:
+                raise InterruptedError('BlenderMCPの実行結果が不明です。再送せず中断しました。') from exc
 
     def discover(self):
         self.execute_tool=discover_execute(self.control,self.control_thread,self.server,self.cancel)
@@ -243,12 +270,18 @@ class Worker(core.Probe):
                 if self.cancel.is_set():raise InterruptedError('Stopped')
                 self.report['tool_calls']+=1
                 try:
+                    if self.manifest.get('operation')=='live_expression_sculpt' and direct_pixels(code):
+                        raise ValueError(TEXTURE_HINT)
                     output=self.mcp_call(guarded_code(code,self.manifest))
                     success, extracted = tool_output(output)
                     self.report['tool_output']['raw_chars'] += len(json.dumps(output,ensure_ascii=False))
-                except (RuntimeError, TimeoutError, OSError) as exc:
+                except InterruptedError:
+                    raise
+                except (RuntimeError, ValueError, OSError) as exc:
                     success, extracted = False, str(exc)
-                text = limit_tool_output(extracted)
+                if not success and re.search(r'(?i)timed out|timeout', extracted):
+                    raise InterruptedError('BlenderMCPのタイムアウト。結果が不明のため再送せず中断しました。')
+                text = limit_tool_output(extracted, 2400 if self.manifest.get('quality_review') else MAX_TOOL_OUTPUT)
                 stats = self.report['tool_output']
                 stats['sent_chars'] += len(text)
                 stats['truncated_calls'] += len(extracted) > len(text)
@@ -256,6 +289,8 @@ class Worker(core.Probe):
                 self.items.append(dict(kind='tool',name='BlenderMCP',code=code,output=text,status='completed' if success else 'failed'))
                 result={'success':success,'contentItems':[{'type':'inputText','text':text}]}
                 self.update('modelling')
+            except InterruptedError:
+                raise
             except Exception as exc:
                 result={'success':False,'contentItems':[{'type':'inputText','text':str(exc)}]}
             self._write({'jsonrpc':'2.0','id':msg['id'],'result':result});return
@@ -307,6 +342,8 @@ class Worker(core.Probe):
             args=dict(cwd=str(self.folder),model=self.model,approvalPolicy='never',sandbox='read-only',ephemeral=True,
                       config={'model_reasoning_effort':self.effort},developerInstructions='Use only '+TOOL+' for this scoped modelling request. No shell, file writes, external tools or rendering.',
                       dynamicTools=[dict(type='function',name=TOOL,description='Execute Python via the verified target Blender MCP. Return compact summaries; large outputs are shortened. '+('Inspect/repair the requested joints and skinning; preserve mesh geometry and existing Shape Keys.' if self.manifest.get('operation')=='joint_skinning' else 'Only edit the prepared expression Shape Key.'),inputSchema={'type':'object','properties':{'code':{'type':'string'}},'required':['code'],'additionalProperties':False})])
+            if self.manifest.get('operation')=='live_expression_sculpt':
+                args['developerInstructions']+=' '+TEXTURE_HINT+' MCPのresult変数は辞書専用。出力はprintを使う。'
             if self.manifest.get('quality_review'):
                 args['developerInstructions']+=' Exception: the supplied quality_review.record_review helper is explicitly authorized to write the local validation receipt through the verified Blender tool. No other file writes.'
             started=self.rpc('thread/start',args)

@@ -441,7 +441,10 @@ class Probe:
 
     def rpc(self, method, params):
         request_id = self.send(method, params)
-        deadline = time.monotonic() + 60
+        return self.wait_reply(request_id, method, 60)
+
+    def wait_reply(self, request_id, method, seconds):
+        deadline = time.monotonic() + seconds
         while True:
             msg = self.next_message(deadline)
             if msg.get("id") == request_id and "method" not in msg:
