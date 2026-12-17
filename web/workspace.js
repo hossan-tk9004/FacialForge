@@ -11,6 +11,7 @@ const checkedExpressions = new Set();
 let creditRecoveryPending=null,historyClearPending=false;
 let meshReloadPending=false;
 const pendingVersions=new Map();let versionRequestSerial=0;
+const pendingButtons=new Map();
 let lastTop='', inFlight=false, editsInFlight=0, usageRequested=false, workFolderDraft=null, pendingMirror=null;
 const clientNotices=[];
 let generationFoldProject=null;
@@ -98,7 +99,7 @@ const style=document.createElement('style');style.textContent=`.image{cursor:zoo
 style.textContent+=`.poseItem.mirroredPose,.poseItem.mirroredPose.fullyApproved{border-color:#91d5ed;background:#203d4b}.poseItem.mirroredPose.active,.poseItem.mirroredPose.fullyApproved.active{border-color:#c5efff;background:#274c5d;box-shadow:inset 0 0 0 1px #91d5ed}.poseItem.mirroredPose small,.poseItem.mirroredPose.fullyApproved small{color:#b9e7f5}`;
 style.textContent+=`.poseCheckRow{display:flex;align-items:center;gap:6px}.poseCheckRow .poseItem{flex:1;min-width:0}.poseCheckRow input,.poseCheckSpacer{margin:0;width:15px;flex:0 0 15px}.poseItem.active,.poseItem.fullyApproved.active,.poseItem.mirroredPose.active,.poseItem.mirroredPose.fullyApproved.active{outline:3px solid #ffc45c;outline-offset:-5px}`;
 style.textContent+=`.reviewPhoto{position:relative;width:100%;aspect-ratio:1.25;background:#243348;border-radius:4px;overflow:hidden}.reviewPhoto img.image,.referenceFrame img.image{position:absolute;inset:0;width:100%;height:100%;object-fit:contain}.imageLoadMessage{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;gap:6px;font-size:11px;color:#a9c1df}.imageLoadMessage[hidden]{display:none}#sculptBatchBar[hidden]{display:none}.referenceThumb{display:flex;align-items:center;gap:6px;font-size:10px;color:#94a8c1;margin-bottom:6px}.referenceFrame{position:relative;flex:0 0 64px;width:64px;height:64px;overflow:hidden;background:#243348;border-radius:4px}.referenceFrame .imageLoadMessage{flex-direction:column;gap:2px;font-size:10px;text-align:center}.forgeSpinner{display:inline-block;width:15px;height:15px;flex:0 0 15px;border:2px solid #435875;border-top-color:#80b9ff;border-radius:50%;animation:forgeSpin .8s linear infinite}.forgeSpinner[hidden]{display:none}@keyframes forgeSpin{to{transform:rotate(360deg)}}@media(prefers-reduced-motion:reduce){.forgeSpinner{animation-duration:2s}}`;
-style.textContent+=`.editTopGrid{display:grid;grid-template-columns:minmax(0,1.35fr) minmax(390px,1fr);gap:12px;align-items:stretch}.promptColumn{display:flex;flex-direction:column;gap:6px;min-width:0}.promptColumn>label{font-size:11px;color:#b4c5dd}.promptColumn #generationNote{flex:1;min-height:130px;resize:vertical;font-size:12px}.modelChoices{display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:11px}.modelChoices #modelMode{flex:1;min-width:170px}.batchColumn{display:flex;flex-direction:column;gap:5px;min-width:0}.batchRow{display:grid;grid-template-columns:minmax(140px,.9fr) minmax(220px,1.2fr);gap:8px;align-items:end}.batchRow>label{display:flex;align-items:center;gap:4px;font-size:11px;white-space:nowrap}.batchRow #batchSelect{flex:1;width:auto}.batchRow button{width:100%;font-size:12px}.batchInput{display:flex;flex-direction:column;gap:3px;font-size:11px}.batchInput input{width:100%}.optionRow{align-items:start;font-size:11px}.batchOptions{display:flex;flex-direction:column;gap:4px}.batchOptions label{display:flex;align-items:flex-start;gap:3px}.batchOptions input{flex:none}.allBatchButton{background:#a56124;border-color:#c48745}.allBatchButton:hover{background:#bd7730}.generationFooter{border-top:1px solid #33485f;margin-top:8px;padding-top:6px;flex-wrap:nowrap}.approvalSummary{flex:none;display:flex;align-items:center;gap:7px;padding:0 0 8px}.approvalSummary #countLabel{white-space:nowrap;flex:none}.approvalSummary .progress{flex:1;width:auto;max-width:none;min-width:0}.poseApproval{flex:1;min-width:0}.poseApproval .progress{width:100%;min-width:0;margin-top:5px;height:5px}.poseApproval .bar{background:#45b58c}.poseItem.fullyApproved{border-color:#45b58c;background:#14392f}.poseItem.fullyApproved.active{border-color:#69e5b4;background:#205244;box-shadow:inset 0 0 0 1px #69e5b4}.poseItem.fullyApproved small{color:#a7e5cc}.listPanel>h2,.listPanel>.toolbar{flex:none}#poseActions{margin:6px 0}body #upperStage>#editFold{flex-basis:490px!important;min-height:490px!important}@media(max-width:900px){.editTopGrid{grid-template-columns:1fr}.promptColumn #generationNote{min-height:95px}.generationFooter{flex-wrap:wrap}body #upperStage>#editFold{flex-basis:690px!important;min-height:690px!important}}@media(max-width:500px){.batchRow{grid-template-columns:1fr}.batchRow>span:empty{display:none}.optionRow>span{margin-bottom:3px}}`;
+style.textContent+=`.editTopGrid{display:grid;grid-template-columns:minmax(0,1.35fr) minmax(390px,1fr);gap:12px;align-items:stretch}.promptColumn{display:flex;flex-direction:column;gap:6px;min-width:0}.promptColumn>label{font-size:11px;color:#b4c5dd}.promptColumn #generationNote{flex:1;min-height:130px;resize:vertical;font-size:12px}.modelChoices{gap:6px;font-size:11px}.batchColumn{display:flex;flex-direction:column;gap:5px;min-width:0}.batchRow{display:grid;grid-template-columns:minmax(140px,.9fr) minmax(220px,1.2fr);gap:8px;align-items:end}.batchRow>label{display:flex;align-items:center;gap:4px;font-size:11px;white-space:nowrap}.batchRow #batchSelect{flex:1;width:auto}.batchRow button{width:100%;font-size:12px}.batchInput{display:flex;flex-direction:column;gap:3px;font-size:11px}.batchInput input{width:100%}.optionRow{align-items:start;font-size:11px}.batchOptions{display:flex;flex-direction:column;gap:4px}.batchOptions label{display:flex;align-items:flex-start;gap:3px}.batchOptions input{flex:none}.allBatchButton{background:#a56124;border-color:#c48745}.allBatchButton:hover{background:#bd7730}.generationFooter{border-top:1px solid #33485f;margin-top:8px;padding-top:6px;flex-wrap:nowrap}.approvalSummary{flex:none;display:flex;align-items:center;gap:7px;padding:0 0 8px}.approvalSummary #countLabel{white-space:nowrap;flex:none}.approvalSummary .progress{flex:1;width:auto;max-width:none;min-width:0}.poseApproval{flex:1;min-width:0}.poseApproval .progress{width:100%;min-width:0;margin-top:5px;height:5px}.poseApproval .bar{background:#45b58c}.poseItem.fullyApproved{border-color:#45b58c;background:#14392f}.poseItem.fullyApproved.active{border-color:#69e5b4;background:#205244;box-shadow:inset 0 0 0 1px #69e5b4}.poseItem.fullyApproved small{color:#a7e5cc}.listPanel>h2,.listPanel>.toolbar{flex:none}#poseActions{margin:6px 0}body #upperStage>#editFold{flex-basis:490px!important;min-height:490px!important}@media(max-width:900px){.editTopGrid{grid-template-columns:1fr}.promptColumn #generationNote{min-height:95px}.generationFooter{flex-wrap:wrap}body #upperStage>#editFold{flex-basis:690px!important;min-height:690px!important}}@media(max-width:500px){.batchRow{grid-template-columns:1fr}.batchRow>span:empty{display:none}.optionRow>span{margin-bottom:3px}}`;
 style.textContent+=`.generationControlsFold>summary{cursor:pointer;user-select:none;font-weight:600;padding:2px 0 7px;color:#b4c5dd}.generationControlsFold:not([open])>summary{padding-bottom:2px}body #upperStage>#editFold:has(#generationControlsFold:not([open])){flex-basis:350px!important;min-height:350px!important}`;
 // Override historical :has() rules in the prototype; otherwise the upper pane shrinks to zero.
 style.textContent+=`body .shell>#upperStage#upperStage{flex:0 0 var(--upper-height)!important;height:var(--upper-height)!important;overflow-y:auto!important}body #upperStage>#editFold{flex-grow:1!important;flex-shrink:0!important}body #upperStage>#editFold>.workspace{min-height:220px!important}body .shell>.bottom#bottomDock{flex:0 0 var(--dock-height)!important;height:var(--dock-height)!important}body .shell{height:calc(100dvh - 43px)!important;min-height:500px!important}`;
@@ -376,9 +377,14 @@ function renderDetail(){
       document.querySelectorAll('[data-weight]').forEach(other=>{if(other.dataset.weight===e.dataset.weight)other.value=value;});
       changeProfile(p=>Object.assign(p.views[a],{weight:value,priority:value,strictness:value}));
     });
-    document.querySelectorAll('[data-regen]').forEach(e=>e.onclick=()=>act('regenerate',{angles:[e.dataset.regen]}));
-    document.querySelectorAll('[data-flip-angle]').forEach(e=>e.onclick=()=>act('flip_angle',{angle:e.dataset.flipAngle}));
-    document.querySelectorAll('[data-approve]').forEach(e=>e.onclick=()=>act('approve',{angles:[e.dataset.approve]}));
+    for(const [field, action] of [['regen','regenerate'],['flipAngle','flip_angle'],['approve','approve']]){
+      const attribute=field==='flipAngle'?'flip-angle':field;
+      document.querySelectorAll(`[data-${attribute}]`).forEach(button=>{
+        const angle=button.dataset[field];
+        button.onclick=()=>act(action,field==='flipAngle'?{angle}:{angles:[angle]});
+        addButtonFeedback(button,`${action}:${selected}:${angle}`);
+      });
+    }
   }
   $('reviewAngles').dataset.pose=selected;
   $('reviewAngles').querySelectorAll('[data-review-angle]').forEach(card=>card.querySelector('.reviewPhoto').dataset.version=profile.views[card.dataset.reviewAngle].selected);
@@ -423,9 +429,7 @@ function renderStatus(){
   if(characters._options!==options){characters.innerHTML=options;characters._options=options;}
   if($('newCharacter').style.display==='none')characters.value=state.config.characterName||'';
   characters.disabled=$('createCharacter').disabled=busy||!state.characters?.length;
-  const duplicate=$('duplicateCharacter');
-  duplicate.disabled=characters.disabled||!!duplicate.dataset?.pending;
-  duplicate.textContent=duplicate.dataset?.pending?'複製中…':'キャラクターを複製';
+  $('duplicateCharacter').disabled=characters.disabled;
   $('characterSceneCheck').style.display=state.characterSceneConfirmed===false&&state.characters?.length?'':'none';
   $('characterSceneHint').textContent=`対象を確認してください · ${state.blendFile||'未保存の .blend'} / ${state.scene}`;
   $('confirmCharacterScene').disabled=busy;
@@ -463,9 +467,16 @@ function renderStatus(){
   $('neutralCaptureDetail').title=state.frontPreviewOpen?'Blenderで構図を確定するか、正面プレビューを閉じてください':'';
   for(const id of ['reloadMeshes','reloadCaptureMeshes']){
     $(id).disabled=busy||meshReloadPending;
-    $(id).textContent=meshReloadPending?'読み込み中…':'再読み込み';
   }
   $('manualModel').disabled=$('manualEffort').disabled=busy||state.config.modelMode==='AUTO';
+  $('imageModelMode').disabled=busy;
+  $('imageManualModel').disabled=$('imageManualEffort').disabled=busy||state.config.imageModelMode==='AUTO';
+  const imageModelError=state.modelSelectionErrors?.REFERENCE_IMAGE;
+  document.querySelectorAll('[data-regen]').forEach(button=>{button.disabled=busy||!!imageModelError;});
+  if(imageModelError){
+    for(const id of ['generatePose','generatePoseAll','regenAll','simulateBatch','runSelectedBatches','runAllBatches'])$(id).disabled=true;
+    if(!progress)$('generationLabel').textContent=imageModelError;
+  }
   const currentPose=state.selected, counterpart=currentPose.endsWith('Left')?currentPose.slice(0,-4)+'Right':currentPose.endsWith('Right')?currentPose.slice(0,-5)+'Left':'';
   $('copyOppositeSettings').disabled=busy||!state.poses.includes(counterpart);
   $('copyOppositeSettings').title=counterpart&&state.poses.includes(counterpart)?counterpart+'から優先度・厳密さ・造形メモをコピー（左右アングルを交換）':'左右に対のある表情で使用できます';
@@ -489,7 +500,7 @@ function renderStatus(){
   const mode=state.config.executionMode;
   const routeLabel=mode==='codex'?'CODEXからBlenderMCP経路':'Loopcut標準Astra経路';
   $('poseExecutionRoute').textContent='実行先：'+routeLabel;
-  const startReason=busy?'別の処理を実行中です':mode==='loopcut'&&!nativeAvailable?'通常のBlenderではLoopcut経路を利用できません。':mode==='codex'&&!state.connection?.codex?'Codex実行ファイルを指定してください。':'';
+  const startReason=busy?'別の処理を実行中です':mode==='loopcut'&&!nativeAvailable?'通常のBlenderではLoopcut経路を利用できません。':mode==='codex'&&!state.connection?.codex?'Codex実行ファイルを指定してください。':state.modelSelectionErrors?.MODEL_EDIT||'';
   $('runModel').disabled=!!startReason;
   $('runModel').title=startReason||'承認画像・重み・対象を点検して'+routeLabel+'で造形';
   updateCheckedActions();
@@ -570,18 +581,20 @@ function renderStatus(){
 }
 function renderSculptStatus(snapshot){
   const batch=snapshot?.sculptBatch;
+  const outcomes=Object.entries(batch?.outcomes||{});
+  const processed=(batch?.completed||0)+outcomes.length;
   const runningBatch=['running','stopping'].includes(batch?.status);
   const job=snapshot?.activeSculpt;
   const bar=$('sculptBatchBar');
   bar.hidden=!runningBatch;
   bar.max=runningBatch?Math.max(1,batch.total):1;
-  bar.value=runningBatch?batch.completed:0;
+  bar.value=runningBatch?processed:0;
   const stage=job?.qualityRound?`品質チェック中（${job.qualityRound}/${job.qualityTotal}）`:'造形中';
   let label='待機中';
   if(runningBatch){
     const scope=batch.checked?'チェックした表情':'全表情';
     const pose=job?.pose||batch.current;
-    label=`${scope}：${batch.status==='stopping'?'停止中':stage} ${batch.completed}/${batch.total}${pose?' · '+pose:''}`;
+    label=`${scope}：${batch.status==='stopping'?'停止中':stage} ${processed}/${batch.total}${pose?' · '+pose:''}`;
   }else if(job){
     label=`${job.pose} / ${stage}`;
   }else if(snapshot?.rigBusy){
@@ -590,40 +603,51 @@ function renderSculptStatus(snapshot){
   const status=$('sculptBatchLabel');
   if(status.textContent!==label)status.textContent=label;
   $('sculptBatchSpinner').hidden=!(runningBatch||job||snapshot?.rigBusy);
+  $('sculptBatchResults').hidden=!batch?.outcomes;
+  if(batch?.outcomes){
+    const review=outcomes.filter(([,row])=>row.status==='needs_review').length;
+    const phase={completed:'処理終了',interrupted:'中断',stopped:'停止',superseded:'終了'}[batch.status];
+    $('sculptBatchCounts').textContent=`${phase?phase+' · ':''}完了 ${batch.completed} / 要確認 ${review} / 保留 ${outcomes.length-review}${batch.error?' · '+batch.error:''}`;
+    $('sculptBatchExceptions').hidden=!outcomes.length;
+    const list=$('sculptBatchOutcomeList');
+    const markup=outcomes.map(([pose,row])=>
+      `<li>${esc(pose)} · ${row.status==='needs_review'?'要確認':'保留'} · ${esc(row.reason)}</li>`).join('');
+    if(list.innerHTML!==markup)list.innerHTML=markup;
+  }
 }
 function renderModelChoices(){
+  const source=state.modelCatalogSource;
+  renderModelChoice('REFERENCE_IMAGE',source,'imageModelMode','imageManualModel','imageManualEffort');
+  renderModelChoice('MODEL_EDIT',source,'modelMode','manualModel','manualEffort');
+}
+function renderModelChoice(stage,route,modeKey,modelKey,effortKey){
   const config=state.config;
-  const routes=config.executionMode==='loopcut'?['codex','loopcut']:['codex'];
-  const catalogs=state.modelCatalogs||{};
-  const choices=new Map();
-  for(const route of routes){
-    for(const row of catalogs[route]||[]){
-      const entry=choices.get(row.model)||{name:row.displayName, routes:[], efforts:new Set(), unrestricted:false};
-      entry.routes.push(route==='codex'?'Codex':'Loopcut');
-      for(const effort of row.efforts)entry.efforts.add(effort);
-      if(!row.efforts.length)entry.unrestricted=true;
-      choices.set(row.model,entry);
-    }
+  const rows=state.modelCatalogs?.[route]||[];
+  const automatic=config[modeKey]!=='MANUAL';
+  const auto=state.automaticModels?.[stage];
+  const menu=$(modelKey);
+  const selectedModel=(automatic?auto?.[0]:config[modelKey])||'';
+  const loading=state.modelCatalogStatus?.[route]==='loading';
+  const issue=loading?'モデル一覧を取得中…':state.modelSelectionErrors?.[stage];
+  const placeholder=loading?'モデル一覧を取得中…':rows.length?'利用可能な設定を選択':'モデル一覧を取得できません';
+  const options=rows.map(row=>`<option value="${esc(row.model)}">${esc(row.displayName)}</option>`);
+  const entry=rows.find(row=>row.model===selectedModel);
+  if(!entry){
+    options.unshift(`<option value="${esc(selectedModel)}" disabled>${esc(selectedModel?selectedModel+'（'+placeholder+'）':placeholder)}</option>`);
   }
-  const menu=$('manualModel');
-  const selectedModel=config.manualModel||'';
-  const placeholder=routes.some(route=>state.modelCatalogStatus?.[route]==='loading')?'モデル一覧を取得中…':'利用可能なモデルを取得できません';
-  const options=[...choices].map(([id,row])=>`<option value="${esc(id)}">${esc(row.name)}${routes.length>1?' · '+row.routes.join(' / '):''}</option>`);
-  if(!choices.has(selectedModel)){
-    options.unshift(`<option value="${esc(selectedModel)}" disabled>${esc(selectedModel?selectedModel+'（'+placeholder+'／一覧に未掲載）':placeholder)}</option>`);
-  }
+  menu.title=issue||'';
   const html=options.join('');
   if(menu._modelOptions!==html){menu.innerHTML=html;menu._modelOptions=html;}
   if(menu.value!==selectedModel)menu.value=selectedModel;
-  const entry=choices.get(selectedModel);
-  const levels=entry&&!entry.unrestricted?[...entry.efforts]:['low','medium','high','xhigh','max','ultra','minimal','none'];
-  const effort=$('manualEffort');
+  const levels=entry?.efforts.length?entry.efforts:['low','medium','high','xhigh','max','ultra','minimal','none'];
+  const effort=$(effortKey);
   const labels={low:'低',medium:'中',high:'高',xhigh:'最高',max:'Max',ultra:'Ultra',minimal:'最小',none:'なし'};
   const effortHTML=levels.map(level=>`<option value="${esc(level)}">${labels[level]}</option>`).join('');
   if(effort._modelOptions!==effortHTML){effort.innerHTML=effortHTML;effort._modelOptions=effortHTML;}
-  effort.value=config.manualEffort;
-  const auto=state.automaticModels;
-  if(auto)$('modelMode').options[0].textContent=`自動 · 画像 ${auto.REFERENCE_IMAGE.join(' / ')} · 造形 ${auto.MODEL_EDIT.join(' / ')}`;
+  effort.value=(automatic?auto?.[1]:config[effortKey])||'';
+  const mode=$(modeKey);
+  mode.value=config[modeKey]||'AUTO';
+  mode.options[0].textContent='自動';
 }
 function initializeGenerationFold(snapshot){
   if(!snapshot.poses)return;
@@ -669,7 +693,7 @@ function applySnapshot(next){
   selected=state.selected;
   renderShapeOptions();renderStatus();renderList();updateReviewCards();renderMeshes();
   if(editing||Object.keys(draft).length||profileDraft){updateReferencePhotos();return;}
-  for(const key of ['workFolder','datasetPath','neutralPath','generationNote','overallMemo','modelMode','manualModel','manualEffort','captureForward','executionMode'])$(key).value=key==='workFolder'?(workFolderDraft??(state.projectStatus?.status==='missing'?'':state.config.workFolder||'')):state.config[key]??'';
+  for(const key of ['workFolder','datasetPath','neutralPath','generationNote','overallMemo','captureForward','executionMode'])$(key).value=key==='workFolder'?(workFolderDraft??(state.projectStatus?.status==='missing'?'':state.config.workFolder||'')):state.config[key]??'';
   $('symmetryMode').checked=!!state.config.symmetry;
   $('tileGeneration').checked=state.config.tileGeneration!==false;
   $('neutralResolution').value=state.config.neutralResolution;
@@ -718,9 +742,9 @@ function syncWorkspaceRecovery(snapshot){
   recoveryRequired=required;
 }
 workspaceRecoveryButton.onclick=()=>$('workspaceRecovery').showModal();
-$('recoverPickFolder').onclick=()=>{ $('workspaceRecoveryError').textContent=''; act('pick_work_folder'); };
-$('recoverDefaultFolder').onclick=()=>{ $('workspaceRecoveryError').textContent=''; act('open_default_workspace'); };
-for(const key of ['datasetPath','neutralPath','generationNote','overallMemo','modelMode','manualModel','manualEffort','deformPrimary','captureForward','executionMode'])$(key).addEventListener('change',()=>configEdit(key,$(key).value));
+$('recoverPickFolder').onclick=()=>{ $('workspaceRecoveryError').textContent=''; return act('pick_work_folder'); };
+$('recoverDefaultFolder').onclick=()=>{ $('workspaceRecoveryError').textContent=''; return act('open_default_workspace'); };
+for(const key of ['datasetPath','neutralPath','generationNote','overallMemo','deformPrimary','captureForward','executionMode'])$(key).addEventListener('change',()=>configEdit(key,$(key).value));
 $('characterName').onchange=async()=>{
   const name=$('characterName').value;
   $('newCharacter').style.display=name?'none':'';
@@ -738,21 +762,32 @@ $('confirmCharacterScene').onclick=()=>act('confirm_character_scene',{blend_file
 $('duplicateCharacter').onclick=async()=>{
   const name=window.prompt('複製先のキャラクター名',state.config.characterName);
   if(name===null)return;
-  const button=$('duplicateCharacter');
-  button.dataset.pending='true';
-  renderStatus();
-  try{await act('duplicate_character',{name});}
-  finally{delete button.dataset.pending;renderStatus();}
+  await act('duplicate_character',{name});
 };
-$('manualModel').addEventListener('change',()=>{
-  renderModelChoices();
-  const menu=$('manualEffort');
-  if(!menu.value&&menu.options.length){
-    menu.value=[...menu.options].some(option=>option.value==='medium')?'medium':menu.options[0].value;
-    configEdit('manualEffort',menu.value);
-  }
-});
-$('executionMode').addEventListener('change',renderStatus);
+for(const [mode,model,effort,preferred] of [
+  ['imageModelMode','imageManualModel','imageManualEffort','medium'],
+  ['modelMode','manualModel','manualEffort','high'],
+]){
+  const saveEffort=()=>configEdit(effort,$(effort).value);
+  const ensureEffort=()=>{
+    const menu=$(effort);
+    if(!menu.value&&menu.options.length){
+      menu.value=[...menu.options].some(option=>option.value===preferred)?preferred:menu.options[0].value;
+      saveEffort();
+    }
+  };
+  $(mode).onchange=()=>{
+    configEdit(mode,$(mode).value);
+    renderModelChoices();
+    if($(mode).value==='MANUAL')ensureEffort();
+    renderStatus();
+  };
+  $(model).onchange=()=>{
+    configEdit(model,$(model).value);renderModelChoices();ensureEffort();renderStatus();
+  };
+  $(effort).onchange=saveEffort;
+}
+$('executionMode').addEventListener('change',()=>{renderModelChoices();renderStatus();});
 $('useBlenderSkill').onchange=()=>configEdit('useBlenderSkill',$('useBlenderSkill').checked);
 $('previewExpression').onchange=()=>configEdit('previewExpression',$('previewExpression').checked);
 $('generationNote').oninput=()=>configEdit('generationNote',$('generationNote').value);
@@ -761,7 +796,6 @@ for(const id of ['sculptLeftToRight','sculptRightToLeft'])$(id).onchange=()=>{co
 $('poseSculptSymmetry').onchange=()=>{const flags=state.config.sculptMirrorPoses||Object.fromEntries(Object.keys(state.sculptSymmetryTargets||{}).map(p=>[p,true]));configEdit('sculptMirrorPoses',{...flags,[selected]:$('poseSculptSymmetry').checked});syncSculptSymmetry();};
 $('symmetryMode').onchange=()=>configEdit('symmetry',$('symmetryMode').checked);
 $('tileGeneration').onchange=()=>configEdit('tileGeneration',$('tileGeneration').checked);
-$('modelMode').addEventListener('change',()=>{$('manualModel').disabled=$('manualEffort').disabled=$('modelMode').value==='AUTO';});
 $('neutralResolution').onchange=()=>configEdit('neutralResolution',+$('neutralResolution').value);
 $('expressionFeedback').oninput=()=>changeProfile(p=>p.feedback=$('expressionFeedback').value);
 $('modelMemo').oninput=()=>changeProfile(p=>p.memo=$('modelMemo').value);
@@ -822,7 +856,7 @@ $('startUeMetahuman').onclick=()=>submitUeMetahuman('choose_ue_metahuman');
 $('cancelUeMetahuman').onclick=()=>submitUeMetahuman('cancel_ue_selection');
 $('ueMetahumanDialog').oncancel=event=>{
   event.preventDefault();
-  submitUeMetahuman('cancel_ue_selection');
+  if(!pendingButtons.has('startUeMetahuman'))$('cancelUeMetahuman').onclick(event);
 };
 $('restoreDatasetIndex').onclick=()=>act('restore_dataset_index');
 $('loadNeutral').onclick=()=>act('neutral_import');
@@ -856,7 +890,9 @@ $('poseList').addEventListener('change',event=>{
 });
 $('makeCheckedPrompt').onclick=()=>act('prompt_checked',{checked_poses:checkedPoses()});
 async function startModeling(all=false, scope={}){
+  const target=operationTarget(all?'runModel':'runPoseModel');
   if(!await act(all?'prepare_sculpt_all':'prepare_sculpt',scope))return;
+  if(target!==operationTarget(all?'runModel':'runPoseModel'))return notify('操作対象が変わったため造形を中止しました。');
   const check=all?state.sculptBatchPreflight:state.sculptPreflight;
   await act(all?'sculpt_all':'sculpt',{...scope,warning_token:check?.token||''});
 }
@@ -871,9 +907,7 @@ $('mirrorShape').onclick=()=>act('mirror_shape');
 $('makePosePrompt').onclick=()=>act('prompt');
 async function startRevision(mode){
   const extra={pose:selected,revision_mode:mode,source_key:$('revisionSource').value};
-  if(!await act('prepare_sculpt',extra))return;
-  const check=state.sculptPreflight;
-  await act('sculpt',{...extra,warning_token:check?.token||''});
+  return startModeling(false,extra);
 }
 $('reviseShape').onclick=()=>startRevision('edit');
 $('rebuildShape').onclick=()=>startRevision('rebuild');
@@ -954,3 +988,79 @@ $('workFolder').onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();$('workFold
 $('pickWorkFolder').onclick=()=>act('pick_work_folder');
 $('openWorkFolder').onclick=()=>act('open_work_folder');
 $('resetModelingInstructions').onclick=()=>act('reset_modeling_instructions');
+
+function afterButtonPaint(){
+  return new Promise(resolve=>{
+    const fallback=setTimeout(resolve,100);
+    requestAnimationFrame(()=>requestAnimationFrame(()=>{
+      clearTimeout(fallback);
+      resolve();
+    }));
+  });
+}
+function operationTarget(id){
+  const parts=[state?.characterScope,state?.config?.workFolder,state?.config?.outputRoot,workFolderDraft];
+  if(!['stopJob','usageRefresh','runModel','resume','discardJob','discardAllJobs','resumeSculptBatch'].includes(id))parts.push(selected);
+  if(['applyRevision','reviseShape','rebuildShape'].includes(id))parts.push($('revisionSource').value);
+  if(['runCheckedModel','makeCheckedPrompt'].includes(id))parts.push(checkedPoses());
+  if(['resume','discardJob'].includes(id))parts.push(state?.currentInterruptedJob,$('interruptedJobTarget').value);
+  if(!id||['approveAll','mirrorPose','regenAll'].includes(id)){
+    parts.push(Object.values(state?.reviews?.[selected]?.views||{}).map(view=>view.selected));
+  }
+  if(id==='startUeMetahuman')parts.push($('ueMetahumanChoice').value);
+  if(id==='runSelectedBatches')parts.push($('batchNumbers').value);
+  if(id==='createCharacter')parts.push($('newCharacterName').value);
+  return JSON.stringify(parts);
+}
+function markButtonPending(button, pending){
+  pending.add(button);
+  button.setAttribute('aria-busy','true');
+  button.setAttribute('aria-disabled','true');
+  button.classList.add('forgeButtonPending');
+}
+function addButtonFeedback(button,key){
+  const handler=button.onclick;
+  const existing=pendingButtons.get(key);
+  if(existing)markButtonPending(button,existing);
+  button.onclick=async function(event){
+    if(button.disabled||pendingButtons.has(key))return;
+    const pending=new Set();
+    pendingButtons.set(key,pending);
+    markButtonPending(button,pending);
+    try{
+      const target=operationTarget(button.id);
+      await afterButtonPaint();
+      if(button.disabled||target!==operationTarget(button.id))return notify('操作対象または状態が変わったため中止しました。');
+      await handler.call(button,event);
+    }catch(error){
+      notify(error);
+    }finally{
+      for(const item of pending){
+        item.classList.remove('forgeButtonPending');
+        item.removeAttribute('aria-busy');
+        item.removeAttribute('aria-disabled');
+      }
+      pendingButtons.delete(key);
+    }
+  };
+}
+
+style.textContent+=`
+.forgeButtonPending{position:relative;color:transparent!important;cursor:wait}
+.forgeButtonPending::after{content:'';position:absolute;top:50%;left:50%;width:14px;height:14px;margin:-7px;box-sizing:border-box;border:2px solid #6d8aaa;border-top-color:#eaf2ff;border-radius:50%;animation:forgeSpin .8s linear infinite}
+@media(prefers-reduced-motion:reduce){.forgeButtonPending::after{animation-duration:2s}}
+`;
+for(const ids of [
+  ['recoverPickFolder','pickWorkFolder'],['recoverDefaultFolder'],['openWorkFolder'],['createCharacter'],
+  ['confirmCharacterScene'],['duplicateCharacter'],['reloadMeshes','reloadCaptureMeshes'],
+  ['loadDataset'],['captureUE'],['startUeMetahuman','cancelUeMetahuman'],['restoreDatasetIndex'],
+  ['loadNeutral'],['neutralCaptureDetail'],['neutralPreview'],['autoCodex'],['copyOppositeSettings'],
+  ['simulateBatch','runSelectedBatches','runAllBatches','generatePose','generatePoseAll','regenAll'],
+  ['approveAll'],['mirrorPose'],['makePrompt','makePosePrompt'],['makeCheckedPrompt'],
+  ['runModel','runCheckedModel','runPoseModel','reviseShape','rebuildShape'],
+  ['runRigEyes','runRigJaw'],['promptRigEyes','promptRigJaw'],['mirrorShape'],['applyRevision'],
+  ['clearShapeHistory','reloadShapeKeys'],['resume','resumeSculptBatch'],
+  ['discardJob','discardAllJobs'],['stopJob'],['usageRefresh'],['sendPrompt'],['resetModelingInstructions'],
+]){
+  for(const id of ids)addButtonFeedback($(id),ids[0]);
+}

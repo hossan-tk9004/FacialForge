@@ -98,17 +98,40 @@ def prepare(context,p,parent_folder):
     root=Path(original.get('production_job',str(parent.resolve())))
     round_=int(original.get('quality_round',0))+1
     if round_>MAX_ROUNDS:raise ValueError('自動確認の上限に達しました。未解決箇所を確認してください')
+    model, effort = original.get('requested_model'), original.get('requested_effort')
+    for filename in ('run-state.json', 'request.json'):
+        if (parent/filename).is_file():
+            settings = json.loads((parent/filename).read_text(encoding='utf-8'))
+            if settings.get('model') and settings.get('effort'):
+                model, effort = settings['model'], settings['effort']
+                break
+    if not model or not effort:
+        raise ValueError('造形ジョブの実行モデル・推論強度の記録が見つかりません')
     path=root/'quality-reviews'/('round_'+str(round_)+'_'+uuid4().hex[:8]);path.mkdir(parents=True)
     manifest=copy.deepcopy(original)
-    model, effort = core.choose_model('AUTO','MODEL_EDIT')
     manifest.update(quality_review=True,quality_round=round_,production_job=str(root.resolve()),quality_parent=str(parent.resolve()),quality_read_only=round_==MAX_ROUNDS,
                     title=original['reference_profile']['pose_id']+' / 造形後の独立確認',requested_model=model,requested_effort=effort,quality_folder=str(path.resolve()))
     manifest.pop('attachment_views',None)
     manifest['initial_key_hashes']=native_sculpt.geometry(manifest,context.scene)[1]
     manifest['quality_guard']=protected_state(context,manifest)
     manifest['quality_previous_findings']=''
+    if original.get('execution_route') == 'codex_blender_mcp' and not original.get('symmetry_transfer'):
+        # Re-evaluate the actual key after cleanup or a previous review's corrections.
+        from .modeling_tools import MeshData
+        revision = original.get('revision') or {}
+        reports = manifest['quality_contacts'] = {}
+        for name in original['deformation_targets']:
+            try:
+                mesh = MeshData(context.scene.objects[name], original['shape_key'], revision.get('source_key'))
+                reports[name] = mesh.contacts(edit=revision.get('mode') == 'edit')
+            except (ValueError, RuntimeError, OverflowError, MemoryError, KeyError) as exc:
+                reports[name] = dict(unavailable=type(exc).__name__)
     if original.get('quality_review'):
-        try:manifest['quality_previous_findings']=json.loads((parent/'quality-review.json').read_text(encoding='utf-8')).get('notes','')
+        try:
+            receipt=json.loads((parent/'quality-review.json').read_text(encoding='utf-8'))
+            manifest['quality_previous_findings']=receipt.get('notes','')
+            if original.get('execution_route')=='codex_blender_mcp':
+                manifest['previous_changes']=receipt.get('changes',{})
         except (OSError,ValueError):pass
     core.write_json(path/'sculpt.json',manifest)
     if manifest.get('blender_skills',{}).get('enabled'):
@@ -136,8 +159,30 @@ def inputs_valid(manifest):
     except (OSError,KeyError,TypeError):return False
 
 
+def _review_tools(manifest, folder):
+    if manifest.get('execution_route') != 'codex_blender_mcp':
+        return ''
+    if manifest.get('quality_round',1)>1:
+        focus='再確認。5方向全体を見て前回の指摘と修正による新たな破綻を重点確認。解消済みの解析は反復しない。修正範囲（ローカル）: '+json.dumps(manifest.get('previous_changes',{}),ensure_ascii=False)
+    else:
+        focus='初回確認。まず5方向を見て、見える問題と具体的な疑いに調査を絞る。'
+    write = ('最終確認は読み取り専用。' if manifest.get('quality_read_only') else
+             '修正時は直接代入せず ff.write_review(folder, 全頂点の修正後座標, affected=変更許可頂点ID) で対象ごとに一度だけ反映。保護・読み戻し・基本検査を行う。修正後は再撮影に渡す。')
+    return f'''{focus}
+from {__package__} import modeling_tools as ff
+folder={folder!r}
+s=ff.scratch(folder)
+m=ff.mesh_data(folder)
+各呼出で同じsに解析配列や関数を保存・再利用。補助はtarget=メッシュ名。m.basis/current/edges/triangles/triangle_faces、m.components(weld=True)、ff.inspect_target(folder,weld=True,limit=3)を利用。座標更新時はmを再取得。
+交差集計は提供済み。全体の再解析や数合わせは不要。局所修正案は m.check(positions=候補配列) で確認。明確な問題が解消したら微調整を続けない。頂点一覧や配列の出力は避け、集計と少数の例だけを返す。{write}
+'''
+
+
 def prompt(manifest):
     pose=manifest['reference_profile']['pose_id'];folder=manifest['quality_folder'] if 'quality_folder' in manifest else ''
+    contacts = ''
+    if manifest.get('execution_route') == 'codex_blender_mcp' and manifest.get('quality_contacts'):
+        contacts = 'メッシュ内の新規交差候補（50%/100%、betweenは別部品間、groupsは部品ペア別ピーク。個別修正はaddedの増分を重点確認）。接触を含むので件数だけで修正・不合格にしない。5方向で実際の貫通を確認する。' + json.dumps(manifest['quality_contacts'],ensure_ascii=False) + '\n'
     return f'''Facial Forge — 独立した造形後確認担当。別担当が作成した表情 {pose} を点検する。
 造形担当の会話は引き継がない。作業シーン: {manifest['source_scene']}。編集できるのは {manifest['deformation_targets']} の既存キー {manifest['shape_key']} の座標だけ。
 画像1 completed-five: 造形後の5方向。画像2 neutral-five: キャラクター自身のNeutral。どちらも上段左からfront / left_45 / right_45、下段左からleft_90 / right_90 / 空欄。
@@ -163,7 +208,7 @@ quality_review.record_review({folder!r},status='not_assessed',observed_angles=[]
 {manifest.get('additional_instructions','')}
 前回確認の指摘:
 {manifest.get('quality_previous_findings','')}
-{blender_skills.section(manifest,'review')}
+{_review_tools(manifest,folder)}{contacts}{blender_skills.section(manifest,'review')}
 {'Basisと比べた読み取り専用の幾何診断（自動不合格や自動修復の指示ではない）:'+json.dumps(manifest.get('skill_diagnostics',{}),ensure_ascii=False) if manifest.get('blender_skills',{}).get('enabled') else ''}
 '''
 
@@ -179,6 +224,9 @@ def record_review(folder,status,observed_angles,notes):
     if changed and manifest.get('quality_read_only'):status='needs_review'
     elif changed:status='recapture_required'
     report=dict(status=status,observed_angles=observed_angles,notes=notes,geometry_hashes=hashes,changed=changed)
+    job=codex_sculpt._job
+    if changed and job and path.resolve()==job['folder'].resolve() and job.get('review_changes'):
+        report['changes']=job['review_changes']
     core.write_json(path/'quality-review.json',report);return report
 
 

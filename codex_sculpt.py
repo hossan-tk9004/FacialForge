@@ -1,6 +1,7 @@
 """Codex modelling via its configured Blender MCP, with per-call instance guards.
 No bpy access on the worker thread. Native Loopcut transport is not used.
 """
+import ast
 import json
 import os
 from pathlib import Path
@@ -11,10 +12,11 @@ import time
 import tomllib
 from uuid import uuid4
 
-from . import core, weights_core, anatomy_contract, shape_revisions, auto_recovery, model_symmetry, blender_skills
+from . import core, weights_core, anatomy_contract, shape_revisions, auto_recovery, model_symmetry, blender_skills, modeling_tools
 
 MARKER = '_facial_forge_codex_instance'
 TOOL = 'facial_forge_blender'
+MAX_TOOL_OUTPUT = 8000
 _job = None
 
 
@@ -104,7 +106,59 @@ def target_matches(result, manifest):
     return False
 
 
-def prompt(manifest,resuming=False):
+def tool_output(response):
+    """Extract Blender's payload once, including its execution status."""
+    payload = response.get('structuredContent')
+    blocks = [item['text'] for item in response.get('content', [])
+              if item.get('type') == 'text' and isinstance(item.get('text'), str)]
+    if not isinstance(payload, dict) and len(blocks) == 1:
+        try:
+            payload = json.loads(blocks[0])
+        except ValueError:
+            pass
+    failed = bool(response.get('isError'))
+    if isinstance(payload, dict):
+        failed = failed or payload.get('status') == 'error'
+        parts = []
+        if payload.get('message'):
+            parts.append(str(payload['message']))
+        if payload.get('result') not in (None, {}, ''):
+            parts.append(json.dumps(payload['result'], ensure_ascii=False, separators=(',', ':')))
+        for stream in ('stdout', 'stderr'):
+            if payload.get(stream):
+                parts.append(str(payload[stream]))
+        if not parts and not {'status', 'result', 'stdout', 'stderr', 'message'}.intersection(payload):
+            parts.append(json.dumps(payload, ensure_ascii=False, separators=(',', ':')))
+        output = '\n'.join(parts)
+        if failed and not output:
+            output = '\n'.join(blocks)
+    else:
+        output = '\n'.join(blocks)
+    return not failed, output or ('Blender execution failed.' if failed else 'OK')
+
+
+def limit_tool_output(output, limit=MAX_TOOL_OUTPUT):
+    if len(output) <= limit:
+        return output
+    marker = '\n[Output shortened. Request a smaller selection or a summary.]\n'
+    tail = min(1000,limit//3)
+    return output[:limit - len(marker) - tail] + marker + output[-tail:]
+
+
+TEXTURE_HINT = ('通常は形状から解析。画像の直接pixelsアクセスは禁止。必要時だけ '
+                'from FacialForge import modeling_tools as ff を使い ff.texture_rgb(folder,画像名,面コーナーID配列) '
+                'でアクティブUVの縮小RGBを一括取得。未対応なら形状で続行。')
+
+
+def direct_pixels(code):
+    try:
+        tree = ast.parse(code)
+    except SyntaxError:
+        return False
+    return any(isinstance(n, ast.Attribute) and n.attr=='pixels' for n in ast.walk(tree))
+
+
+def prompt(manifest,resuming=False,folder=None):
     if manifest.get('quality_review'):
         from . import quality_review
         return quality_review.prompt(manifest)+('\n中断した同じキーと確認作業を継続する。座標を初期化しない。' if resuming else '')
@@ -130,6 +184,7 @@ Basis、既存キー、mesh.vertices、トポロジー、変換、リグ、モ�
 完了時は追加したキーの値を0へ戻す。既存キーの値を保持する。ユーザーがBlender上でレビューする。
 最後に変更点、重みの解釈、未確認事項を簡潔に報告する。保存・検証・会話出力はToolが行う。
 この担当は造形までを担当し、造形後の5方向キャプチャによる局所破綻の確認修正はToolが新しいAstraの会話へ引き継ぐ。
+{modeling_tools.prompt_section(folder)}
 
 {weights_core.prompt_section(manifest['reference_profile'])}
 {anatomy_contract.prompt_section(manual_review=True)}
@@ -165,11 +220,13 @@ class Worker(core.Probe):
         super().__init__(binary,folder,model=model,effort=effort,timeout=1800,mode='sculpt')
         self.folder=Path(folder)
         self.manifest=manifest
-        self.prompt=prompt(manifest,resuming)
+        self.prompt=prompt(manifest,resuming,self.folder)
         self.control=core.Probe(binary,self.folder,mode='metadata')
         self.control.folder=self.folder/'mcp-transport'
         self.report=dict(status='starting',route='codex_blender_mcp',model=model,effort=effort,
-                         pose_id=manifest['reference_profile']['pose_id'],tool_calls=0,target_verified=False)
+                         pose_id=manifest['reference_profile']['pose_id'],tool_calls=0,successful_tool_calls=0,
+                         target_verified=False,usage=None,
+                         tool_output=dict(raw_chars=0,sent_chars=0,truncated_calls=0))
         self.model_thread=None
         self.finished=False
         self.items=[]
@@ -178,11 +235,24 @@ class Worker(core.Probe):
     def update(self,status,**values):
         self.report.update(status=status,**values)
         core.write_json(self.folder/'codex-report.json',self.report)
-        core.write_json(self.folder/'chat.json',dict(running=status not in ('completed','error','cancelled'),items=self.items,route='codex_blender_mcp'))
+        core.write_json(self.folder/'chat.json',dict(running=status not in ('completed','error','cancelled'),
+            items=self.items,route='codex_blender_mcp',usage=self.report['usage']))
         self.updates.put(dict(self.report))
 
     def mcp_call(self,code):
-        return self.control.rpc('mcpServer/tool/call',dict(threadId=self.control_thread,server=self.server,tool=self.execute_tool,arguments={'code':code}))
+        method='mcpServer/tool/call'
+        try:
+            return self.control.rpc(method,dict(threadId=self.control_thread,server=self.server,tool=self.execute_tool,arguments={'code':code}))
+        except TimeoutError:
+            # One outstanding control request. A late Blender write may already have succeeded.
+            request_id=self.control.counter
+            self.update('modelling',late_reply_id=request_id)
+            try:
+                return self.control.wait_reply(request_id,method,60)
+            except InterruptedError:
+                raise
+            except (RuntimeError, OSError) as exc:
+                raise InterruptedError('BlenderMCPの実行結果が不明です。再送せず中断しました。') from exc
 
     def discover(self):
         self.execute_tool=discover_execute(self.control,self.control_thread,self.server,self.cancel)
@@ -198,15 +268,45 @@ class Worker(core.Probe):
                 code=args.get('code')
                 if not isinstance(code,str) or not code.strip() or len(code)>500000:raise ValueError('Invalid Blender Python')
                 if self.cancel.is_set():raise InterruptedError('Stopped')
-                output=self.mcp_call(guarded_code(code,self.manifest))
                 self.report['tool_calls']+=1
-                text=json.dumps(output,ensure_ascii=False)
-                self.items.append(dict(kind='tool',name='BlenderMCP',code=code,output=text[:20000]))
-                result={'success':not output.get('isError',False),'contentItems':[{'type':'inputText','text':text}]}
+                try:
+                    if self.manifest.get('operation')=='live_expression_sculpt' and direct_pixels(code):
+                        raise ValueError(TEXTURE_HINT)
+                    output=self.mcp_call(guarded_code(code,self.manifest))
+                    success, extracted = tool_output(output)
+                    self.report['tool_output']['raw_chars'] += len(json.dumps(output,ensure_ascii=False))
+                except InterruptedError:
+                    raise
+                except (RuntimeError, ValueError, OSError) as exc:
+                    success, extracted = False, str(exc)
+                if not success and re.search(r'(?i)timed out|timeout', extracted):
+                    raise InterruptedError('BlenderMCPのタイムアウト。結果が不明のため再送せず中断しました。')
+                text = limit_tool_output(extracted, 2400 if self.manifest.get('quality_review') else MAX_TOOL_OUTPUT)
+                stats = self.report['tool_output']
+                stats['sent_chars'] += len(text)
+                stats['truncated_calls'] += len(extracted) > len(text)
+                self.report['successful_tool_calls'] += success
+                self.items.append(dict(kind='tool',name='BlenderMCP',code=code,output=text,status='completed' if success else 'failed'))
+                result={'success':success,'contentItems':[{'type':'inputText','text':text}]}
                 self.update('modelling')
+            except InterruptedError:
+                raise
             except Exception as exc:
                 result={'success':False,'contentItems':[{'type':'inputText','text':str(exc)}]}
             self._write({'jsonrpc':'2.0','id':msg['id'],'result':result});return
+        if method == 'thread/tokenUsage/updated':
+            if params.get('threadId') == self.model_thread:
+                usage = params.get('tokenUsage') or {}
+                total = usage.get('total') or {}
+                keys = {'inputTokens':'input', 'cachedInputTokens':'cached', 'outputTokens':'output',
+                        'reasoningOutputTokens':'reasoning', 'totalTokens':'total'}
+                counts = {name: total[key] for key, name in keys.items() if type(total.get(key)) is int}
+                if counts:
+                    context = usage.get('modelContextWindow')
+                    if type(context) is int:
+                        counts['context_window'] = context
+                    self.report['usage'] = counts
+            return
         if method in ('item/started','item/completed'):
             item=params.get('item') or {}
             if item.get('type')=='agentMessage' and method=='item/completed':
@@ -234,17 +334,22 @@ class Worker(core.Probe):
             launch(self.control,command(self.binary,self.server))
             self.control_thread=self.control.rpc('thread/start',dict(cwd=str(self.folder),approvalPolicy='never',sandbox='workspace-write',ephemeral=True))['thread']['id']
             self.discover()
-            if not target_matches(self.mcp_call(probe_code()),self.manifest):
+            probe = self.mcp_call(probe_code())
+            if not tool_output(probe)[0] or not target_matches(probe,self.manifest):
                 raise ValueError('BlenderMCPがFacial Forgeとは別のBlender／シーンに接続しています。接続先を確認してください。AI造形は開始していません。')
             self.update('target_verified',target_verified=True)
             launch(self,command(self.binary))
             args=dict(cwd=str(self.folder),model=self.model,approvalPolicy='never',sandbox='read-only',ephemeral=True,
                       config={'model_reasoning_effort':self.effort},developerInstructions='Use only '+TOOL+' for this scoped modelling request. No shell, file writes, external tools or rendering.',
-                      dynamicTools=[dict(type='function',name=TOOL,description='Execute Python via the verified target Blender MCP. '+('Inspect/repair the requested joints and skinning; preserve mesh geometry and existing Shape Keys.' if self.manifest.get('operation')=='joint_skinning' else 'Only edit the prepared expression Shape Key.'),inputSchema={'type':'object','properties':{'code':{'type':'string'}},'required':['code'],'additionalProperties':False})])
+                      dynamicTools=[dict(type='function',name=TOOL,description='Execute Python via the verified target Blender MCP. Return compact summaries; large outputs are shortened. '+('Inspect/repair the requested joints and skinning; preserve mesh geometry and existing Shape Keys.' if self.manifest.get('operation')=='joint_skinning' else 'Only edit the prepared expression Shape Key.'),inputSchema={'type':'object','properties':{'code':{'type':'string'}},'required':['code'],'additionalProperties':False})])
+            if self.manifest.get('operation')=='live_expression_sculpt':
+                args['developerInstructions']+=' '+TEXTURE_HINT+' MCPのresult変数は辞書専用。出力はprintを使う。'
             if self.manifest.get('quality_review'):
                 args['developerInstructions']+=' Exception: the supplied quality_review.record_review helper is explicitly authorized to write the local validation receipt through the verified Blender tool. No other file writes.'
             started=self.rpc('thread/start',args)
             if started.get('model')!=self.model:raise ValueError('Requested Codex model was not selected')
+            if started.get('reasoningEffort') not in (None, self.effort):
+                raise ValueError('Requested Codex reasoning effort was not selected')
             self.model_thread=started['thread']['id']
             inventory=self.rpc('mcpServerStatus/list',dict(threadId=self.model_thread,detail='toolsAndAuthOnly'))
             if any(row.get('tools') and row.get('runtimeStatus')!='disabled' for row in inventory.get('data',[])):
@@ -298,7 +403,7 @@ def dispatch(p,folder,manifest,resuming=False):
     if resuming:
         checkpoint=json.loads((Path(folder)/'run-state.json').read_text(encoding='utf-8'))
         model,effort=checkpoint['model'],checkpoint['effort']
-    elif manifest.get('quality_review'):
+    elif manifest.get('quality_review') or manifest.get('operation')=='joint_skinning':
         model,effort=manifest['requested_model'],manifest['requested_effort']
     else:
         model,effort=core.choose_model(p.model_mode,'MODEL_EDIT',p.manual_model,p.manual_effort)
@@ -326,11 +431,15 @@ def poll(context,p):
     import bpy
     from . import native_sculpt
     folder,manifest=_job['folder'],_job['manifest']
+    report = worker.report
+    used_mcp = report.get('successful_tool_calls', report.get('tool_calls', 0)) > 0
+    metrics = {key: report[key] for key in ('usage', 'tool_calls', 'successful_tool_calls', 'tool_output') if key in report}
     try:
         if manifest.get('operation')=='joint_skinning':
             from . import joint_skinning
-            joint_skinning.finish(context,manifest,folder,worker.report['status']=='completed' and worker.report.get('target_verified',False) and worker.report.get('tool_calls',0)>0,
+            result = joint_skinning.finish(context,manifest,folder,report['status']=='completed' and report.get('target_verified',False) and used_mcp,
                 error=worker.report.get('error'),quota=auto_recovery.quota_error(worker.report.get('error_details') or worker.report.get('error')))
+            core.write_json(folder/'result.json',dict(result, model=worker.model, effort=worker.effort, **metrics))
             record=json.loads((folder/'run-state.json').read_text(encoding='utf-8'))
             record.update(model=worker.model,effort=worker.effort);core.write_json(folder/'run-state.json',record)
             return
@@ -349,7 +458,7 @@ def poll(context,p):
                 unchanged=native_sculpt.same_guard(native_sculpt.source_guard(context),manifest['backup_guard'])
         checks=dict(original_neutral_and_existing_keys_unchanged=preserved,backup_unchanged=unchanged,
                     codex_completed=worker.report['status']=='completed',target_verified=worker.report.get('target_verified',False),
-                    mcp_used=worker.report.get('tool_calls',0)>0)
+                    mcp_used=used_mcp)
         with context.temp_override(scene=scene,view_layer=scene.view_layers[0]):
             cleanup=native_sculpt.finish_cleanup(context,manifest,folder,all(checks.values()))
         rows,hashes=native_sculpt.geometry(manifest,scene)
@@ -361,11 +470,11 @@ def poll(context,p):
         status='shape_keys_ready_for_manual_review' if all(checks.values()) else 'needs_review'
         bpy.ops.wm.save_as_mainfile(filepath=str(folder/('candidate.blend' if all(checks.values()) else 'paused.blend')),copy=True,check_existing=False)
         core.write_json(folder/'result.json',dict(status=status,checks=checks,geometry=rows,shape_key=manifest['shape_key'],
-            route='codex_blender_mcp',error=worker.report.get('error'),spike_cleanup=cleanup,
+            route='codex_blender_mcp',error=worker.report.get('error'),spike_cleanup=cleanup,model=worker.model,effort=worker.effort,**metrics,
             quota_exhausted=auto_recovery.quota_error(worker.report.get('error_details') or worker.report.get('error')),source_file_overwritten=False))
         core.write_json(folder/'run-state.json',dict(phase='completed' if all(checks.values()) else 'interrupted',
             execution_route='codex_blender_mcp',geometry_hashes=hashes,model=worker.model,effort=worker.effort))
-    except Exception as exc:core.write_json(folder/'result.json',dict(status='error',error=str(exc),route='codex_blender_mcp'))
+    except Exception as exc:core.write_json(folder/'result.json',dict(status='error',error=str(exc),route='codex_blender_mcp',model=worker.model,effort=worker.effort,**metrics))
     finally:_job=None
 
 

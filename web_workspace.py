@@ -39,6 +39,22 @@ def loopcut_available():
         return False
 
 
+def sculpt_handlers(mode):
+    if mode == 'loopcut':
+        return native_sculpt.start, native_loopcut.resume_sculpt
+    if mode == 'codex':
+        return codex_sculpt.start, codex_sculpt.resume
+    raise ValueError('未知の造形実行先です')
+
+
+def sculpt_route(manifest):
+    # Legacy Loopcut jobs predate the explicit execution_route field.
+    route = manifest.get('execution_route', 'loopcut')
+    if route == 'loopcut':return 'loopcut'
+    if route == 'codex_blender_mcp':return 'codex'
+    raise ValueError('造形ジョブの実行先が不明です')
+
+
 class Runtime:
     def __init__(self, context, restore_last_project=None):
         self.window = context.window
@@ -48,6 +64,7 @@ class Runtime:
         self.character_scene = self.scene_identity(context)
         self.character_scope = uuid4().hex
         p = context.window_manager.loopcut_image_probe
+        self.catalog_source = 'loopcut' if loopcut_available() else 'codex'
         self.codex_path = core.locate_codex()
         self.use_project_memory = not bpy.app.background if restore_last_project is None else restore_last_project
         remembered = project_memory.load() if self.use_project_memory else ''
@@ -67,7 +84,7 @@ class Runtime:
         initial=dict(
             datasetPath=p.reference_root, neutralPath=p.target_neutral_dir,
             characterName=character,
-            outputRoot=str(root), workFolder=str(project) if project else '', autoResumeAfterCredits=False, executionMode='loopcut' if loopcut_available() else 'codex', modelMode=p.model_mode, manualModel=p.manual_model or 'gpt-6.2-sol',
+            outputRoot=str(root), workFolder=str(project) if project else '', autoResumeAfterCredits=False, executionMode=self.catalog_source, modelMode=p.model_mode, manualModel=p.manual_model or 'gpt-6.2-sol',
             manualEffort=p.manual_effort, symmetry=p.symmetry_enabled, generationNote=p.note,
             overallMemo=p.deform_instructions.as_string() if p.deform_instructions else '',
             captureTargets=[r.name for r in p.capture_objects if r.include],
@@ -93,8 +110,9 @@ class Runtime:
         self.rig_job = None
         self.usage_due = False
         self.catalog_updates = queue.Queue()
-        self.catalog_requests = {}
         self.catalog_status = {}
+        core.model_catalogs.clear()
+        core.workspace_model_source = self.catalog_source
         self.last_publish = 0
         self.closed = False
         self.timer = self.tick
@@ -127,16 +145,27 @@ class Runtime:
                            sculptJob='', rigJob='', previewExpression=False)
             self.store = web_state.Workspace(root, initial, read_only=True)
             self.refresh_meshes(context)
+        self.start_model_catalog()
         self.publish(context)
         self.url = self.transport.start()
         self.remember_project()
 
+    @property
+    def has_loopcut(self):
+        # Detect the host once, but don't import a disabled add-on during polling.
+        return self.catalog_source == 'loopcut' and sys.modules.get('loopcut') is not None
+
+    def restore_execution_mode(self):
+        # A Loopcut host can also run MCP. Keep an explicit MCP selection.
+        if not self.has_loopcut:
+            self.config['executionMode'] = 'codex'
+        elif self.config.get('executionMode') not in ('loopcut', 'codex'):
+            self.config['executionMode'] = 'loopcut'
+
     def initialize_store(self, context, props):
         self.config.setdefault('captureTextures', props.capture_textures)
         self.config.setdefault('captureLighting', props.capture_lighting)
-        native = loopcut_available()
-        if self.config.get('executionMode') not in ('loopcut', 'codex') or not native:
-            self.config['executionMode'] = 'loopcut' if native else 'codex'
+        self.restore_execution_mode()
         self.config['autoResumeAfterCredits'] = self.config.get('autoResumeAfterCredits') is True
         self.config.setdefault('sculptSymmetry', False)
         self.config.setdefault('useBlenderSkill', True)
@@ -166,7 +195,7 @@ class Runtime:
 
     def idle(self):
         native_busy=False
-        if loopcut_available():
+        if self.has_loopcut:
             from loopcut import state
             native_busy=state.session()['busy']
         if self.busy() or native_busy:
@@ -426,10 +455,7 @@ class Runtime:
         previous = self.store
         self.store = candidate
         self.config['autoResumeAfterCredits']=self.config.get('autoResumeAfterCredits') is True
-        if self.config.get('executionMode') not in ('loopcut','codex'):
-            self.config['executionMode']='loopcut' if loopcut_available() else 'codex'
-        if not loopcut_available():
-            self.config['executionMode']='codex'
+        self.restore_execution_mode()
         try:
             self.sanitize_project_files()
             self.load_dataset()
@@ -675,11 +701,18 @@ end try'''
                 if type(patch[key]) is not bool:raise ValueError(key+' はON/OFFで指定してください')
                 c[key]=patch[key]
         strings = ['datasetPath','neutralPath','generationNote','overallMemo',
-                   'capturePrimary','deformPrimary','captureForward','modelMode','manualModel','manualEffort','executionMode']
+                   'capturePrimary','deformPrimary','captureForward','modelMode','manualModel','manualEffort',
+                   'imageModelMode','imageManualModel','imageManualEffort','executionMode']
+        for key in ('modelMode', 'imageModelMode'):
+            if key in patch and patch[key] not in ('AUTO', 'MANUAL'):
+                raise ValueError('モデル選択は自動か手動を指定してください')
+        for key in ('manualEffort', 'imageManualEffort'):
+            if key in patch and patch[key] not in core.MODEL_EFFORTS:
+                raise ValueError('未対応の推論強度です')
         if 'executionMode' in patch:
             if patch['executionMode'] not in ('loopcut','codex'):
                 raise ValueError('未知の実行先です')
-            if patch['executionMode']=='loopcut' and not loopcut_available():
+            if patch['executionMode']=='loopcut' and not self.has_loopcut:
                 raise ValueError('通常のBlenderではLoopcut標準Astra経路を選択できません')
         for key in strings:
             if key in patch:
@@ -779,48 +812,39 @@ end try'''
         usage_status.refresh(p,route=self.config['executionMode'])
         self.usage_due = False
 
-    def refresh_model_catalogs(self):
-        """Fetch account metadata off the Blender thread, without starting an AI turn."""
-        binary = self.codex_path
-        keys = {'codex': binary, 'loopcut': 'plan' if self.config['executionMode']=='loopcut' else ''}
-        core.modeling_route = self.config['executionMode']
+    def start_model_catalog(self):
+        route = self.catalog_source
+        self.catalog_status[route] = 'loading'
+        threading.Thread(target=self.fetch_model_catalog, args=(route,self.codex_path), daemon=True).start()
+
+    def collect_model_catalog(self):
         while not self.catalog_updates.empty():
-            route, key, rows = self.catalog_updates.get_nowait()
-            if keys[route] == key:
-                if rows:
-                    core.model_catalogs[route] = rows
-                self.catalog_status[route] = 'ready' if rows else 'unavailable'
-        for route, key in keys.items():
-            previous_key, requested_at, worker = self.catalog_requests.get(route, (None, 0, None))
-            if previous_key != key:
-                core.model_catalogs.pop(route, None)
-                self.catalog_status[route] = 'unavailable'
-            if not key or (worker and worker.is_alive()):
-                continue
-            if previous_key == key and time.monotonic()-requested_at < 120:
-                continue
-            if route == 'codex' and not Path(key).is_file():
-                continue
-            worker = threading.Thread(target=self.fetch_model_catalog, args=(route,key), daemon=True)
-            self.catalog_requests[route] = (key,time.monotonic(),worker)
-            self.catalog_status[route] = 'loading'
-            worker.start()
+            route, rows, error = self.catalog_updates.get_nowait()
+            core.model_catalogs[route] = rows
+            self.catalog_status[route] = 'ready' if rows else 'unavailable'
+            if not rows:
+                self.store.log(f'{route} のモデル一覧を取得できません: {error}')
 
     def fetch_model_catalog(self, route, key):
         rows = []
+        error = ''
         try:
             if route == 'loopcut':
                 from loopcut import chatgpt_auth
                 rows = chatgpt_auth.list_models()
             else:
+                if not Path(key).is_file():
+                    raise ValueError('Codex実行ファイルが見つかりません')
                 with tempfile.TemporaryDirectory(prefix='facial-forge-models-') as folder:
                     probe = core.Probe(key, folder, timeout=15, mode='catalog')
                     probe.run()
                     rows = probe.report.get('available_models', [])
+                    error = probe.report.get('error', '')
             rows = core.catalog_rows(rows, route)
-        except Exception:
+        except Exception as exc:
             rows = []
-        self.catalog_updates.put((route,key,rows))
+            error = str(exc) or type(exc).__name__
+        self.catalog_updates.put((route,rows,error or '利用可能なモデルがありません'))
 
     def generation(self, command):
         self.idle()
@@ -847,7 +871,8 @@ end try'''
             common=dict(pose=pose,neutral_dir=str(Path(self.config['neutralPath']).resolve()),
                 capture_report=self.capture_binding(self.config['neutralPath']),
                 mirror_missing_only=command['action']=='generate',
-                model=core.choose_model(self.config['modelMode'],'REFERENCE_IMAGE',self.config['manualModel'],self.config['manualEffort']))
+                model=core.choose_model(self.config['imageModelMode'],'REFERENCE_IMAGE',
+                                        self.config['imageManualModel'],self.config['imageManualEffort']))
             if self.config.get('tileGeneration',True) and len(angles)>1:
                 sources={a:core.reference_request(dataset,self.config['neutralPath'],pose,a,
                                                  self.config['generationNote'])[0] for a in web_state.ANGLES}
@@ -1008,7 +1033,7 @@ end try'''
                     item['references'],item['prompt']=self.prepare_tile(item, Path(self.tile_inputs.name))
                     item['regeneration']=None
                 probe = core.Probe(self.codex_path,self.store.root/'web-generation'/item['pose']/'_jobs',model,
-                    item['prompt'],effort=effort,references=item['references'],regeneration=item['regeneration'],
+                    item['prompt'],effort=effort,references=item['references'],regeneration=item['regeneration'],catalog_checked=True,
                     context=dict(pose_id=item['pose'],angle=item['angle'],stage='REFERENCE_IMAGE',
                                  target_capture_report=item['capture_report'], neutral_dir=item['neutral_dir']))
                 probe.report['workspace_raw_output']=True
@@ -1029,6 +1054,7 @@ end try'''
                 pose=item['pose'],angle=item['angle'],report=str(self.probe.folder/'report.json'),
                 neutral_dir=item['neutral_dir'],capture_report=item['capture_report'],model=model,effort=effort)
             self.store.data['jobs'].append(self.current)
+            self.store.log(f"{item['pose']} / 画像生成開始 · {model} / {effort} / Codex")
             if progress:
                 progress.update(status='running',current=dict(pose=item['pose'],angle=item['angle']),stage='connecting')
             addon().settings().running = True
@@ -1061,7 +1087,7 @@ end try'''
     def require_native_sculpt(self):
         mode=self.config['executionMode']
         if mode=='loopcut':
-            if not loopcut_available():raise ValueError('Loopcut標準Astra経路はこの環境では利用できません')
+            if not self.has_loopcut:raise ValueError('Loopcut標準Astra経路はこの環境では利用できません')
         elif mode=='codex':
             if not Path(self.codex_path).is_file():raise ValueError('Codexを自動検出できません。インストール後に再検出してください')
             codex_sculpt.server_name()
@@ -1077,19 +1103,22 @@ end try'''
                      approvals={pose:self.store.data['approvals'].get(pose) for pose in poses})
         return hashlib.sha256(json.dumps(content,sort_keys=True,ensure_ascii=False).encode()).hexdigest()
 
-    def checked_poses(self, context, values):
+    def checked_poses(self, context, values, *, defer_dependencies=False):
         available = self.store.data['poses']
         if not isinstance(values,list) or not values or any(not isinstance(p,str) or p not in available for p in values):
             raise ValueError('表情一覧で1つ以上の表情にチェックを入れてください')
         poses = [pose for pose in available if pose in values]
         if 'mouthClose' in poses:
             sources = shape_revisions.MOUTH_SOURCES
-            status = shape_revisions.mouth_close_status(context.scene,self.config['meshTargets'])
-            missing = [row['pose'] for row in status['sources'] if not row['ready'] and row['pose'] not in poses]
-            if missing:
-                raise ValueError('mouthCloseの計算元を本番に適応するか、一緒にチェックしてください: '+', '.join(missing))
+            if not defer_dependencies:
+                status = shape_revisions.mouth_close_status(context.scene,self.config['meshTargets'])
+                missing = [row['pose'] for row in status['sources'] if not row['ready'] and row['pose'] not in poses]
+                if missing:
+                    raise ValueError('mouthCloseの計算元を本番に適応するか、一緒にチェックしてください: '+', '.join(missing))
             poses = [p for p in sources if p in poses]+['mouthClose']+[p for p in poses if p not in (*sources,'mouthClose')]
-        poses = model_symmetry.order(self.store.data,poses,include_unselected=False)
+        poses = model_symmetry.order(self.store.data,poses,include_unselected=False,defer_cycles=defer_dependencies)
+        if defer_dependencies:
+            return poses
         for pose in poses:
             source = model_symmetry.source_for(self.store.data,pose)
             if source and source not in poses:
@@ -1100,8 +1129,8 @@ end try'''
     def check_sculpt_batch(self, context, checked=None):
         self.require_native_sculpt()
         self.idle()
-        poses=(model_symmetry.order(self.store.data,shape_revisions.modeling_order(self.store.data['poses']))
-               if checked is None else self.checked_poses(context,checked))
+        poses=(model_symmetry.order(self.store.data,shape_revisions.modeling_order(self.store.data['poses']),defer_cycles=True)
+               if checked is None else self.checked_poses(context,checked,defer_dependencies=True))
         missing=[pose for pose in poses if pose!='mouthClose' and not model_symmetry.source_for(self.store.data,pose) and not self.store.data['approvals'].get(pose)]
         if not poses or missing:
             raise ValueError('一括造形には対象表情の5方向承認が必要です。未承認: '+', '.join(missing))
@@ -1127,8 +1156,11 @@ end try'''
         p,_=self.bind_weights(context,pose,revision=revision)
         self.config['activeOperation']='sculpt'
         previous=p.native_sculpt_job
+        model_settings = None
+        if not p.sculpt_mirror:
+            model_settings = core.choose_model(p.model_mode,'MODEL_EDIT',p.manual_model,p.manual_effort)
         try:
-            starter=codex_sculpt.start if self.config['executionMode']=='codex' else native_sculpt.start
+            starter, _ = sculpt_handlers(self.config['executionMode'])
             folder=starter(context,p,acknowledged,revision=revision) if revision else starter(context,p,acknowledged)
         except Exception:
             # Preparation may already have produced keys before an authentication/dispatch failure.
@@ -1146,7 +1178,9 @@ end try'''
         self.store.data['jobs'].append(self.native_job)
         if self.config.get('autoResumeAfterCredits') is True:
             self.store.data['creditRecovery']=dict(status='armed',job=str(folder),message='利用枠による停止時に自動再開します')
-        self.store.log(pose+' / '+('CODEX・BlenderMCP' if self.config['executionMode']=='codex' else 'Loopcut')+'造形を開始。バックアップと新規Shape Keyを作成')
+        route = 'Codex・Blender MCP' if self.config['executionMode']=='codex' else 'Loopcut'
+        settings = ' / '.join(model_settings) if model_settings else '固定Python左右転写'
+        self.store.log(f'{pose} / 造形開始 · {settings} / {route}')
         try:
             transfer=json.loads((Path(folder)/'symmetry-transfer.json').read_text(encoding='utf-8'))
             summary=transfer['summary']
@@ -1161,6 +1195,30 @@ end try'''
             batch['ignored'][name]=list(dict.fromkeys(batch['ignored'].get(name,[])+keys))
         batch['jobs'][manifest['reference_profile']['pose_id']]=str(folder)
 
+    def batch_dependency_issue(self, context, batch, position, pose):
+        targets = self.config['meshTargets']
+        if pose=='mouthClose':
+            status=shape_revisions.mouth_close_status(context.scene,targets)
+            applied={(row['pose'],Path(row['job']).resolve()) for row in shape_revisions.records(context.scene)
+                     if row.get('status')=='applied' and row['key']==row['pose']}
+            pending=[source for source in shape_revisions.MOUTH_SOURCES if batch['jobs'].get(source)
+                     and (source,Path(batch['jobs'][source]).resolve()) not in applied]
+            if pending:
+                return '今回の計算元が本番キーに未適応: '+', '.join(pending)
+            return '' if status['ready'] else status['message']
+
+        source = model_symmetry.source_for(self.store.data,pose)
+        if not source:
+            return ''
+        if source in batch['poses'] and (source not in batch['poses'][:position] or source in batch['outcomes']):
+            return source+' の今回の造形結果を転写できません'
+        try:
+            model_symmetry.contract(context.scene,source,pose,targets,
+                                    self.store.profile(source).get('revisionSource',''),self.store.root)
+        except ValueError as exc:
+            return str(exc)
+        return ''
+
     def start_next_sculpt(self, context):
         batch=self.store.data['sculptBatch']
         if batch['status']!='running':
@@ -1170,35 +1228,35 @@ end try'''
                 raise ValueError('全表情の造形条件が開始時から変更されています。設定を確認してください')
             if not native_sculpt.same_guard(native_sculpt.source_guard(context,batch['ignored']),batch['guard']):
                 raise ValueError('今回追加したキー以外のシーン状態に変更があります。確認してから再開してください')
-            if batch['completed']>=batch['total']:
-                batch.update(status='completed',current=None)
-                self.store.log('一括造形が完了（'+str(batch['total'])+'表情）。Shape KeyをBlenderで確認してください')
-                return
-            pose=batch['poses'][batch['completed']]
             batch['current']=None
-            if pose=='mouthClose':
-                status=shape_revisions.mouth_close_status(context.scene,self.config['meshTargets'])
-                pending=[]
-                for source in shape_revisions.MOUTH_SOURCES:
-                    job=batch['jobs'].get(source)
-                    if job and not any(row['pose']==source and Path(row['job']).resolve()==Path(job).resolve() and row['key']==source and row.get('status')=='applied' for row in shape_revisions.records(context.scene)):
-                        pending.append(source)
-                if not status['ready'] or pending:
-                    batch['dependency_wait']=True
-                    raise ValueError('mouthCloseの計算元を本番へ適応してから「造形を再開」してください: '+(', '.join(pending)+' の今回の候補が未適応' if pending else status['message']))
-                result=self.calculate_mouth_close(context)
-                for name in result['objects']:
-                    batch['ignored'].setdefault(name,[]).append(result['key'])
-                batch['jobs']['mouthClose']=result['job']
-                batch['completed']+=1;batch['dependency_wait']=False
-                self.start_next_sculpt(context)
-                return
-            p,_=self.bind_weights(context,pose)
-            _,current,warnings,_=native_sculpt.preflight(context,p)
-            # The whole original-scene guard above verifies that only our earlier new keys changed.
-            folder=self.launch_sculpt(context,pose,native_sculpt.warning_token(current,warnings) if warnings else '')
-            batch['current']=pose
-            self.remember_batch_keys(folder)
+            batch.pop('dependency_wait',None)
+            outcomes=batch.setdefault('outcomes',{})
+            for position in range(batch['completed']+len(outcomes),batch['total']):
+                pose=batch['poses'][position]
+                issue=self.batch_dependency_issue(context,batch,position,pose)
+                if issue:
+                    outcomes[pose]=dict(status='deferred',reason=issue)
+                    self.store.log(f'{pose} / 保留 · {issue}')
+                    continue
+                if pose=='mouthClose':
+                    result=self.calculate_mouth_close(context)
+                    for name in result['objects']:
+                        batch['ignored'].setdefault(name,[]).append(result['key'])
+                    batch['jobs'][pose]=result['job']
+                    batch['completed']+=1
+                    if not native_sculpt.same_guard(native_sculpt.source_guard(context,batch['ignored']),batch['guard']):
+                        raise ValueError('差分計算後に対象シーンの状態が変わりました。確認してから再開してください')
+                    continue
+                p,_=self.bind_weights(context,pose)
+                _,current,warnings,_=native_sculpt.preflight(context,p)
+                folder=self.launch_sculpt(context,pose,native_sculpt.warning_token(current,warnings) if warnings else '')
+                batch['current']=pose
+                self.remember_batch_keys(folder)
+                break
+            else:
+                batch['status']='completed'
+                review=sum(row['status']=='needs_review' for row in outcomes.values())
+                self.store.log(f"一括造形の処理終了 · 完了 {batch['completed']} / 要確認 {review} / 保留 {len(outcomes)-review}")
         except Exception as exc:
             batch.update(status='interrupted',error=str(exc))
             self.store.log('全表情造形を中断: '+str(exc))
@@ -1238,6 +1296,7 @@ end try'''
             return
         job=self.native_job
         manifest={}
+        review_only=False
         try:
             result=json.loads(Path(job['report']).read_text(encoding='utf-8'))
             manifest=json.loads((Path(job['id'])/'sculpt.json').read_text(encoding='utf-8'))
@@ -1248,17 +1307,29 @@ end try'''
             if is_quality:
                 try:review=json.loads((Path(job['id'])/'quality-review.json').read_text(encoding='utf-8'))
                 except (OSError,ValueError):review={}
-                safe=all(v for k,v in result.get('checks',{}).items() if k!='independent_visual_review')
-                next_review=result['status']=='needs_review' and bool(result.get('checks')) and review.get('status')=='recapture_required' and safe and manifest.get('quality_round',0)<quality_review.MAX_ROUNDS
+                checks=result.get('checks') or {}
+                safe=all(checks.get(key) is True for key in (
+                    'original_neutral_and_existing_keys_unchanged','backup_unchanged','quality_protected_state','any_target_deformed'))
+                safe=safe and all(v is True for k,v in checks.items() if k!='independent_visual_review')
+                safe=safe and not (result.get('error') or result.get('errors') or result.get('quota_exhausted'))
+                review_only=(result['status']=='needs_review' and safe and checks.get('independent_visual_review') is False
+                             and review.get('status') in ('needs_review','recapture_required')
+                             and (Path(job['id'])/'paused.blend').is_file())
+                next_review=review_only and review.get('status')=='recapture_required' and manifest['quality_round']<quality_review.MAX_ROUNDS
                 if result['status']=='shape_keys_ready_for_manual_review' and not quality_review.passed(job['id'],manifest):result['status']='needs_review'
             if next_review:
-                self.start_quality_review(context,job)
-                return
+                try:
+                    self.start_quality_review(context,job)
+                    return
+                except (OSError, ValueError, KeyError) as exc:
+                    result.update(status='interrupted', error=str(exc))
+                    review_only=False
             job['phase']='completed' if result['status']=='shape_keys_ready_for_manual_review' else 'interrupted'
             job['detail']=result['status']
             if result.get('error'):job['error']=str(result['error'])
         except (OSError,ValueError,KeyError):
             job.update(phase='interrupted',error='造形結果の保存を確認してください')
+            review_only=False
         self.store.log(job['pose']+' / 造形: '+job['phase']+'（見た目はBlenderで確認）'+(' / '+job['error'] if job.get('error') else ''))
         ready=job['phase']=='completed'
         production_job=manifest.get('production_job',job['id'])
@@ -1292,9 +1363,15 @@ end try'''
             if job['phase']=='completed':
                 batch['completed']+=1
                 batch['current']=None
+            elif review_only:
+                reason=review.get('notes') or '独立品質チェックで見た目の確認が必要です'
+                batch.setdefault('outcomes',{})[job['pose']]=dict(status='needs_review',reason=reason)
+                batch['current']=None
+                self.store.profile(job['pose'])['revisionSource']=manifest['shape_key']
+                self.store.log(f"{job['pose']} / 要確認 · 修正候補を保持 · {reason}")
             if batch['status']=='stopping':
                 batch['status']='stopped'
-            elif job['phase']!='completed':
+            elif not ready and not review_only:
                 batch.update(status='interrupted',error=job.get('error') or job.get('detail'))
             else:
                 self.start_next_sculpt(context)
@@ -1449,8 +1526,10 @@ end try'''
         try:
             batch=self.store.data.get('sculptBatch')
             if batch and batch.get('status')=='stopping':raise InterruptedError('停止要求を受け付けました。独立確認は再開時に開始します')
-            self.store.log(parent_job['pose']+' / 5方向撮影→新しいAstraの独立確認 '+str(manifest['quality_round'])+'/'+str(quality_review.MAX_ROUNDS)+'。同じシェイプ上で局所修正')
-            quality_review.dispatch(context,p,folder,manifest,self.config['executionMode'])
+            route = sculpt_route(manifest)
+            self.store.log(f"{parent_job['pose']} / 独立品質チェック {manifest['quality_round']}/{quality_review.MAX_ROUNDS} · "
+                           f"{manifest['requested_model']} / {manifest['requested_effort']} / {route}")
+            quality_review.dispatch(context,p,folder,manifest,route)
             if self.config.get('autoResumeAfterCredits') is True:self.store.data['creditRecovery']=dict(status='armed',job=str(folder),message='独立確認の利用枠による停止時に自動再開します')
         except Exception as exc:
             core.write_json(folder/'result.json',dict(status='interrupted',error=str(exc) or type(exc).__name__,quota_exhausted=auto_recovery.quota_error(str(exc))))
@@ -1502,7 +1581,7 @@ end try'''
         fresh=shape_revisions.refresh(context.scene,pose,self.config['meshTargets'],self.store.profile(pose).get('revisionSource',''),self.store.root)
         self.store.profile(pose)['revisionSource']=fresh['selection']
         expected=fresh['history']
-        native=loopcut_available()
+        native=self.has_loopcut
         if not native:
             if not Path(self.codex_path).is_file():raise ValueError('Codexを自動検出できません。インストール後に再検出してください')
             codex_sculpt.server_name()
@@ -1577,7 +1656,7 @@ end try'''
 
     def start_shape_reload(self,context,pose):
         self.idle();self.scene_check(context);profile=self.store.profile(pose)
-        native=loopcut_available()
+        native=self.has_loopcut
         if not native:
             if not Path(self.codex_path).is_file():raise ValueError('Codexを自動検出できません。インストール後に再検出してください')
             codex_sculpt.server_name()
@@ -1683,7 +1762,7 @@ end try'''
         except ValueError:snapshot={}
         if snapshot.get('route') not in (None,self.config['executionMode']):snapshot={}
         now=time.time()
-        if loopcut_available():
+        if self.has_loopcut:
             from loopcut import state as native_state
             if native_state.session()['busy']:
                 state.update(message='Loopcutの他の処理が終了するまで待機',next_check=now+5)
@@ -2023,7 +2102,7 @@ end try'''
             self.idle()
             self.scene_check(context)
             mode = self.config['executionMode']
-            if mode=='loopcut' and not loopcut_available():
+            if mode=='loopcut' and not self.has_loopcut:
                 raise ValueError('Loopcut標準Astra経路はこの環境では利用できません')
             poses = self.checked_poses(context,cmd.get('checked_poses'))
             sections = ['指定した表情のみを、この順で処理してください。\n'+ ' → '.join(poses)]
@@ -2051,7 +2130,7 @@ end try'''
             if pose=='mouthClose':raise ValueError('mouthCloseはAIへの指示を使わず、Facial Forge内で差分計算します')
             p, profile = self.bind_weights(context,pose)
             mode=self.config['executionMode']
-            if mode=='loopcut' and not loopcut_available():
+            if mode=='loopcut' and not self.has_loopcut:
                 raise ValueError('Loopcut標準Astra経路はこの環境では利用できません')
             folder, payload=model_handoff.export_modeling_prompt(context,p,pose,profile,'LOOPCUT' if mode=='loopcut' else 'CODEX')
             paired=model_symmetry.target_for(self.store.data,pose)
@@ -2090,7 +2169,9 @@ end try'''
                 batch=self.store.data.get('sculptBatch')
                 if batch and batch.get('status') in ('stopped','interrupted'):batch['status']='superseded'
                 self.config['rigJob']=str(folder);self.track_rig(folder,kind)
-                self.store.log(joint_skinning.KINDS[kind]['title']+' / ジョイントとスキニングの検査・必要な修正を開始')
+                rig = json.loads((Path(folder)/'rig.json').read_text(encoding='utf-8'))
+                self.store.log(f"{joint_skinning.KINDS[kind]['title']} / ジョイント処理開始 · "
+                               f"{rig['requested_model']} / {rig['requested_effort']} / {self.config['executionMode']}")
         elif action in ('prepare_sculpt_all','sculpt_all'):
             checked = (cmd['checked_poses'] or []) if 'checked_poses' in cmd else None
             check,guard,signature=self.check_sculpt_batch(context,checked)
@@ -2099,7 +2180,7 @@ end try'''
                     raise ValueError('事前点検後に警告状態が更新されました。造形を再実行してください')
                 if check['warnings']:self.store.log('実行時警告（確認ダイアログなしで続行）: '+' / '.join(check['warnings']))
                 self.store.data['sculptBatch']=dict(status='running',poses=check['poses'],total=check['total'],
-                    completed=0,current=None,guard=guard,ignored={},jobs={},input_signature=signature,error='',checked='checked_poses' in cmd)
+                    completed=0,current=None,guard=guard,ignored={},jobs={},outcomes={},input_signature=signature,error='',checked='checked_poses' in cmd)
                 self.start_next_sculpt(context)
         elif action=='derive_mouth_close' or (action in ('prepare_sculpt','sculpt') and pose=='mouthClose'):
             self.idle()
@@ -2209,7 +2290,7 @@ end try'''
             job_manifest=json.loads((Path(self.config['sculptJob'])/'sculpt.json').read_text(encoding='utf-8'))
             if job_manifest['reference_profile']['pose_id']=='mouthClose':
                 raise ValueError('旧方式のmouthClose造形は再開しません。計算元を本番に適応し「差分からmouthCloseを作成」を実行してください')
-            expected='codex' if job_manifest.get('execution_route')=='codex_blender_mcp' else 'loopcut'
+            expected=sculpt_route(job_manifest)
             if self.config['executionMode']!=expected:
                 raise ValueError('再開元の実行先と現在の設定が一致しません')
             path=Path(self.config['sculptJob'])
@@ -2242,7 +2323,9 @@ end try'''
                     job_manifest['quality_sources']=json.loads((production/'sculpt.json').read_text(encoding='utf-8'))['quality_sources']
                     core.write_json(path/'sculpt.json',job_manifest);self.store.log('確認画像を現在指定のNeutralと表情意図から再固定しました')
                 folder=quality_review.dispatch(context,p,path,job_manifest,expected)
-            else:folder = (codex_sculpt.resume if expected=='codex' else native_loopcut.resume_sculpt)(context,p)
+            else:
+                _, resume = sculpt_handlers(expected)
+                folder = resume(context,p)
             manifest=json.loads((Path(folder)/'sculpt.json').read_text(encoding='utf-8'))
             resumed_pose=manifest['reference_profile']['pose_id']
             self.native_job=dict(id=str(folder),operation='sculpt',phase='running',pose=resumed_pose,report=str(folder/'result.json'))
@@ -2307,9 +2390,25 @@ end try'''
         data=self.store.public()
         data['modelCatalogs'] = core.model_catalogs
         data['modelCatalogStatus'] = self.catalog_status
-        choose_model = getattr(core, 'choose_model', None)
-        if choose_model is not None:
-            data['automaticModels'] = {stage:choose_model('AUTO',stage) for stage in core.AUTO_MODELS}
+        data['modelCatalogSource'] = self.catalog_source
+        data['automaticModels'] = {}
+        data['modelSelectionErrors'] = {}
+        for stage, mode, model, effort in (
+            ('REFERENCE_IMAGE','imageModelMode','imageManualModel','imageManualEffort'),
+            ('MODEL_EDIT','modelMode','manualModel','manualEffort'),
+        ):
+            try:
+                data['automaticModels'][stage] = core.choose_model('AUTO',stage)
+            except ValueError as exc:
+                if self.config[mode] == 'AUTO':
+                    data['modelSelectionErrors'][stage] = str(exc)
+            if self.config[mode] == 'MANUAL':
+                try:
+                    core.choose_model('MANUAL',stage,self.config[model],self.config[effort])
+                except ValueError as exc:
+                    data['modelSelectionErrors'][stage] = str(exc)
+            if stage in data['modelSelectionErrors'] and self.catalog_status.get(self.catalog_source)=='loading':
+                data['modelSelectionErrors'][stage] = 'モデル一覧を取得中…'
         c=self.config
         data.update(version=core.VERSION,meshes=self.meshes,scene=context.scene.name,
                     queued=sum(len(item['angles']) for item in self.pending),queued_requests=len(self.pending),
@@ -2363,7 +2462,7 @@ end try'''
                                  if dataset and not dataset_warning else {})
         data['codexPath']=self.codex_path
         data['folderPicking']=self.folder_picker is not None
-        data['connection']=dict(loopcut=bool(loopcut_available()),codex=Path(self.codex_path).is_file(),ue=False)
+        data['connection']=dict(loopcut=self.has_loopcut,codex=Path(self.codex_path).is_file(),ue=False)
         try:
             data['usage']=json.loads(p.usage_snapshot) if p.usage_snapshot else {}
         except ValueError:
@@ -2437,11 +2536,11 @@ end try'''
                     else:
                         if cmd['action']=='duplicate_character':
                             self.publish(context)
+                self.collect_model_catalog()
                 if not self.store.read_only:
                     self.poll_ue_capture()
                     self.process_generation()
                     self.refresh_usage_if_due()
-                    self.refresh_model_catalogs()
                     self.poll_history_clear()
                     codex_sculpt.poll(context,addon().settings())
                     self.collect_sculpt_result(context)
@@ -2468,6 +2567,7 @@ end try'''
         self.store.save()
         self.remember_project()
         self.transport.close()
+        core.workspace_model_source = None
 
 
 def active():
@@ -2506,6 +2606,11 @@ class FF_OT_workspace(bpy.types.Operator):
         try:
             if _runtime is None:
                 _runtime=Runtime(context)
+            elif _runtime.window != context.window:
+                _runtime.idle()
+                if front_preview.is_open(_runtime):
+                    raise ValueError('正面プレビューを閉じてから別のウィンドウで開いてください')
+                _runtime.window = context.window
             if not bpy.app.timers.is_registered(_runtime.timer):
                 # Keep servicing the browser when Blender opens another .blend file.
                 bpy.app.timers.register(_runtime.timer,first_interval=.2,persistent=True)

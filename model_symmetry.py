@@ -37,12 +37,14 @@ def target_for(data,pose):
     return other if source_for(data,other)==pose else None
 
 
-def order(data,poses,*,include_unselected=True):
+def order(data,poses,*,include_unselected=True,defer_cycles=False):
     selected=set(poses)
     result=[];visiting=set()
     def visit(pose):
         if pose in result:return
-        if pose in visiting:raise ValueError('両側にミラー指定があるため一括造形できません。片側ずつ「反対側の表情から造形する」を実行してください: '+pose)
+        if pose in visiting:
+            if defer_cycles:return
+            raise ValueError('両側にミラー指定があるため一括造形できません。片側ずつ「反対側の表情から造形する」を実行してください: '+pose)
         visiting.add(pose)
         source=source_for(data,pose)
         if source and (include_unselected or source in selected):visit(source)

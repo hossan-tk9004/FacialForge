@@ -24,6 +24,7 @@ AUTO_MODELS = {
 MODEL_EFFORTS = ("low", "medium", "high", "xhigh", "max", "ultra", "minimal", "none")
 model_catalogs = {}
 modeling_route = "codex"
+workspace_model_source = None
 PROMPT = "白い背景に、小さな赤いロボットが青い花を持っているイラスト。文字は入れない。"
 INSTRUCTIONS = """This is an image-generation capability test launched by a Blender add-on.
 Use ONLY the built-in OpenAI image generation tool under the signed-in ChatGPT plan.
@@ -37,25 +38,29 @@ Do not claim success unless the actual image-generation tool completed.
 
 
 def choose_model(selection_mode, stage, manual_model="gpt-6.2-sol", manual_effort="medium"):
-    route = "codex" if stage == "REFERENCE_IMAGE" else modeling_route
+    route = workspace_model_source or ("codex" if stage == "REFERENCE_IMAGE" else modeling_route)
     rows = model_catalogs.get(route, ())
+    if workspace_model_source and not rows:
+        raise ValueError('モデル一覧を利用できません。Facial Forgeを再読み込みしてください')
     if selection_mode == "AUTO":
         fallback, effort = AUTO_MODELS[stage]
         family = fallback.rsplit("-", 1)[1]
         candidates = []
         for row in rows:
             match = re.fullmatch(r"gpt-(\d+(?:\.\d+)*)-" + family, row["model"])
-            if match:
+            if match and (not workspace_model_source or not row["efforts"] or effort in row["efforts"]):
                 version = tuple(map(int, match[1].split(".")))
-                candidates.append((version, row["model"], row))
+                supported = row["efforts"]
+                candidates.append((not supported or effort in supported, version, row["model"], row))
         if candidates:
-            row = max(candidates, key=lambda item: item[:2])[2]
-            supported = row["efforts"]
-            if supported and effort not in supported:
-                effort = row.get("defaultEffort") or supported[0]
-                if effort not in supported:
-                    effort = supported[0]
-            return row["model"], effort
+            preferred, _, model, row = max(candidates, key=lambda item: item[:3])
+            if not preferred:
+                supported = row["efforts"]
+                default = row.get("defaultEffort")
+                effort = default if default in supported else supported[0]
+            return model, effort
+        if workspace_model_source:
+            raise ValueError(f'{family} / {effort} を利用できません。手動でモデルを指定してください')
         return fallback, effort
     if selection_mode != "MANUAL" or not manual_model or manual_effort not in MODEL_EFFORTS:
         raise ValueError("Invalid model selection")
@@ -219,6 +224,22 @@ def write_json(path, value):
 def locate_codex():
     windows = sys.platform == "win32"
     name = "codex.exe" if windows else "codex"
+    if windows:
+        powershell = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32/WindowsPowerShell/v1.0/powershell.exe"
+        try:
+            package = subprocess.run(
+                [str(powershell), "-NoProfile", "-NonInteractive", "-Command",
+                 "[Console]::OutputEncoding = [Text.Encoding]::UTF8; "
+                 "(Get-AppxPackage -Name OpenAI.Codex).InstallLocation"],
+                capture_output=True, encoding="utf-8", errors="replace", timeout=5,
+                creationflags=subprocess.CREATE_NO_WINDOW,
+            )
+            for folder in package.stdout.splitlines():
+                binary = Path(folder.strip()) / "app/resources" / name
+                if binary.is_absolute() and binary.is_file():
+                    return str(binary)
+        except (OSError, subprocess.TimeoutExpired):
+            pass
     directories = [Path(entry.strip('"')) for entry in os.get_exec_path()]
     if sys.platform == "darwin":
         directories += [Path("/opt/homebrew/bin"), Path("/usr/local/bin"), Path.home() / ".local/bin"]
@@ -298,12 +319,14 @@ def image_bytes(item):
 
 class Probe:
     def __init__(self, binary, output_root, model="gpt-6.1-sol", prompt=PROMPT, timeout=900,
-                 effort="medium", mode="generate", references=None, context=None, regeneration=None):
+                 effort="medium", mode="generate", references=None, context=None, regeneration=None,
+                 catalog_checked=False):
         self.binary = str(binary)
         self.model = model.strip()
         self.prompt = prompt
         self.effort = effort
         self.mode = mode
+        self.catalog_checked = catalog_checked
         self.references = references or []
         self.regeneration = regeneration
         self.timeout = timeout
@@ -418,7 +441,10 @@ class Probe:
 
     def rpc(self, method, params):
         request_id = self.send(method, params)
-        deadline = time.monotonic() + 60
+        return self.wait_reply(request_id, method, 60)
+
+    def wait_reply(self, request_id, method, seconds):
+        deadline = time.monotonic() + seconds
         while True:
             msg = self.next_message(deadline)
             if msg.get("id") == request_id and "method" not in msg:
@@ -503,17 +529,19 @@ class Probe:
                 if account.get("type") != "chatgpt":
                     raise RuntimeError("ChatGPT sign-in is required. API-key or unsigned sessions are not used.")
                 self.update("authenticated")
-                catalog = self.model_catalog()
                 if self.mode == "catalog":
+                    self.model_catalog()
                     self.update("catalog_ready")
                     return
-                selected = next((m for m in catalog if self.model in (m.get("id"), m.get("model"))), None)
-                if self.model and selected is None:
-                    raise RuntimeError(f"Requested model is not available: {self.model}. No automatic fallback.")
-                if selected:
-                    efforts = [e["reasoningEffort"] for e in selected.get("supportedReasoningEfforts") or []]
-                    if efforts and self.effort not in efforts:
-                        raise RuntimeError(f"Requested reasoning effort is not supported: {self.effort}")
+                if not self.catalog_checked:
+                    catalog = self.model_catalog()
+                    selected = next((m for m in catalog if self.model in (m.get("id"), m.get("model"))), None)
+                    if self.model and selected is None:
+                        raise RuntimeError(f"Requested model is not available: {self.model}. No automatic fallback.")
+                    if selected:
+                        efforts = [e["reasoningEffort"] for e in selected.get("supportedReasoningEfforts") or []]
+                        if efforts and self.effort not in efforts:
+                            raise RuntimeError(f"Requested reasoning effort is not supported: {self.effort}")
                 args = {"cwd": str(self.folder), "approvalPolicy": "untrusted", "sandbox": "read-only",
                     "ephemeral": True, "developerInstructions": INSTRUCTIONS,
                     "config": {"model_reasoning_effort": self.effort}}
@@ -527,6 +555,8 @@ class Probe:
                 self.report["thread_start_settings"] = {"model": self.model, "model_reasoning_effort": self.effort}
                 if self.model and started.get("model") != self.model:
                     raise RuntimeError("Server resolved a different model; stopping instead of silently switching")
+                if self.report["effort_selection_verified"] is False:
+                    raise RuntimeError("Server resolved a different reasoning effort")
                 thread_id = started["thread"]["id"]
                 self.report["thread_id"] = thread_id
                 if self.mode == "model_check":
