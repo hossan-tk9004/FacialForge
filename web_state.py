@@ -73,6 +73,10 @@ class Workspace:
             ('imageManualEffort', 'manualEffort', core.AUTO_MODELS['REFERENCE_IMAGE'][1]),
         ):
             config.setdefault(image, config.get(shared, default))
+        # Migrate shared image settings before filling missing editing preferences.
+        config.setdefault('modelMode', 'AUTO')
+        config.setdefault('manualModel', core.AUTO_MODELS['MODEL_EDIT'][0])
+        config.setdefault('manualEffort', core.AUTO_MODELS['MODEL_EDIT'][1])
         # A generation thread cannot survive a Blender restart. Do not silently retry it.
         for job in self.data['jobs']:
             if job.get('phase') in BUSY:
