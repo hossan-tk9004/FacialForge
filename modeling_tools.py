@@ -259,8 +259,7 @@ def check_deformation(folder, target=None, **options):
     return mesh_data(folder, target).check(**options)
 
 
-def scratch(folder, target=None):
-    """Temporary per-mesh calculations owned by the current sculpt run."""
+def _active_target(folder, target):
     import bpy
     from pathlib import Path
     from . import codex_sculpt
@@ -268,15 +267,24 @@ def scratch(folder, target=None):
     job = codex_sculpt._job
     if not job or Path(folder).resolve() != job['folder'].resolve():
         raise ValueError('No matching active BlenderMCP job')
-    obj, key, _, manifest = _object(folder, target)
+    obj, key, source, manifest = _object(folder, target)
+    active = job['manifest']
     nonce = manifest.get('codex_nonce')
-    if (not nonce or nonce != job['manifest'].get('codex_nonce')
+    if (not nonce or nonce != active.get('codex_nonce')
             or nonce != bpy.context.scene.get(codex_sculpt.MARKER)
-            or manifest.get('operation') != 'live_expression_sculpt'
-            or manifest.get('symmetry_transfer')
-            or bool(manifest.get('quality_review')) != bool(job['manifest'].get('quality_review'))
-            or key != job['manifest']['shape_key']):
+            or active.get('execution_route') != 'codex_blender_mcp'
+            or active.get('operation') != 'live_expression_sculpt'
+            or active.get('symmetry_transfer')
+            or obj.name not in active['deformation_targets']
+            or any(manifest.get(field) != active.get(field) for field in (
+                'execution_route', 'operation', 'symmetry_transfer', 'source_scene', 'shape_key', 'quality_review'))):
         raise ValueError('Expected the active BlenderMCP sculpt scene')
+    return job, obj, key, source, manifest
+
+
+def scratch(folder, target=None):
+    """Temporary per-mesh calculations owned by the current sculpt run."""
+    job, obj, key, _, _ = _active_target(folder, target)
     return job.setdefault('scratch', {}).setdefault((obj.name, obj.data.session_uid, key), {})
 
 
@@ -293,31 +301,27 @@ def write_review(folder, positions, *, affected, protected=(), target=None):
 def _write(folder, positions, affected, protected, target, review):
     import bpy
     import numpy as np
-    from . import codex_sculpt, native_sculpt
+    from . import native_sculpt
 
-    obj, name, source, manifest = _object(folder, target)
-    if (manifest.get('execution_route') != 'codex_blender_mcp' or not manifest.get('codex_nonce')
-            or bpy.context.scene.get(codex_sculpt.MARKER) != manifest['codex_nonce']):
-        raise ValueError('The active scene does not match the BlenderMCP job')
+    job, obj, name, source, manifest = _active_target(folder, target)
+    active = job['manifest']
     keys = obj.data.shape_keys
     key = keys.key_blocks[name]
-    if (manifest.get('operation') != 'live_expression_sculpt' or bool(manifest.get('quality_review')) != review
-            or manifest.get('symmetry_transfer') or key == keys.reference_key or key.relative_key != keys.reference_key
-            or name not in manifest.get('ignored_new_keys', {}).get(obj.name, [])):
+    if (bool(active.get('quality_review')) != review
+            or active.get('quality_read_only') or manifest.get('quality_read_only')
+            or key == keys.reference_key or key.relative_key != keys.reference_key
+            or name not in active.get('ignored_new_keys', {}).get(obj.name, [])):
         raise ValueError('Only the prepared sculpt candidate can be written')
     if review:
         from . import quality_review
-        scratch(folder, target)
-        active = codex_sculpt._job['manifest']
-        if (active.get('quality_read_only') or manifest.get('quality_read_only')
-                or not quality_review.protected_ok(bpy.context, active)):
+        if not quality_review.protected_ok(bpy.context, active):
             raise ValueError('Read-only review or changed protected state')
         hashes = native_sculpt.geometry(active, bpy.context.scene)[1]
         if hashes[obj.name] != active['quality_capture_hashes'][obj.name]:
             raise ValueError('Key already changed since capture. Verify and request recapture.')
     mesh = MeshData(obj, name, source)
-    guard = native_sculpt.source_guard(bpy.context, manifest['ignored_new_keys'])
-    if not native_sculpt.same_guard(guard, manifest['source_guard']):
+    guard = native_sculpt.source_guard(bpy.context, active['ignored_new_keys'])
+    if not native_sculpt.same_guard(guard, active['source_guard']):
         raise ValueError('The scene or protected shape keys changed since sculpt preparation')
     candidate = np.asarray(positions, dtype=float)
     if candidate.shape != mesh.current.shape or not np.isfinite(candidate).all():
@@ -342,14 +346,14 @@ def _write(folder, positions, affected, protected, target, review):
             bpy.context.view_layer.update()
             if not np.array_equal(_coordinates(key), candidate):
                 raise RuntimeError('Candidate readback did not match')
-            native_sculpt.geometry(manifest,bpy.context.scene)
+            native_sculpt.geometry(active,bpy.context.scene)
         except Exception:
             key.data.foreach_set('co', before.ravel())
             keys.update_tag()
             bpy.context.view_layer.update()
             raise
     if review and changed.any():
-        codex_sculpt._job.setdefault('review_changes', {})[obj.name] = dict(
+        job.setdefault('review_changes', {})[obj.name] = dict(
             vertices=int(changed.sum()), local_bounds=_bounds(mesh.current[changed]))
     return dict(key=name, written_vertices=int(np.count_nonzero(changed)), **metrics)
 

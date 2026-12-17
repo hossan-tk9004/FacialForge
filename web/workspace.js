@@ -890,7 +890,9 @@ $('poseList').addEventListener('change',event=>{
 });
 $('makeCheckedPrompt').onclick=()=>act('prompt_checked',{checked_poses:checkedPoses()});
 async function startModeling(all=false, scope={}){
+  const target=operationTarget(all?'runModel':'runPoseModel');
   if(!await act(all?'prepare_sculpt_all':'prepare_sculpt',scope))return;
+  if(target!==operationTarget(all?'runModel':'runPoseModel'))return notify('操作対象が変わったため造形を中止しました。');
   const check=all?state.sculptBatchPreflight:state.sculptPreflight;
   await act(all?'sculpt_all':'sculpt',{...scope,warning_token:check?.token||''});
 }
@@ -905,9 +907,7 @@ $('mirrorShape').onclick=()=>act('mirror_shape');
 $('makePosePrompt').onclick=()=>act('prompt');
 async function startRevision(mode){
   const extra={pose:selected,revision_mode:mode,source_key:$('revisionSource').value};
-  if(!await act('prepare_sculpt',extra))return;
-  const check=state.sculptPreflight;
-  await act('sculpt',{...extra,warning_token:check?.token||''});
+  return startModeling(false,extra);
 }
 $('reviseShape').onclick=()=>startRevision('edit');
 $('rebuildShape').onclick=()=>startRevision('rebuild');
@@ -998,6 +998,20 @@ function afterButtonPaint(){
     }));
   });
 }
+function operationTarget(id){
+  const parts=[state?.characterScope,state?.config?.workFolder,state?.config?.outputRoot,workFolderDraft];
+  if(!['stopJob','usageRefresh','runModel','resume','discardJob','discardAllJobs','resumeSculptBatch'].includes(id))parts.push(selected);
+  if(['applyRevision','reviseShape','rebuildShape'].includes(id))parts.push($('revisionSource').value);
+  if(['runCheckedModel','makeCheckedPrompt'].includes(id))parts.push(checkedPoses());
+  if(['resume','discardJob'].includes(id))parts.push(state?.currentInterruptedJob,$('interruptedJobTarget').value);
+  if(!id||['approveAll','mirrorPose','regenAll'].includes(id)){
+    parts.push(Object.values(state?.reviews?.[selected]?.views||{}).map(view=>view.selected));
+  }
+  if(id==='startUeMetahuman')parts.push($('ueMetahumanChoice').value);
+  if(id==='runSelectedBatches')parts.push($('batchNumbers').value);
+  if(id==='createCharacter')parts.push($('newCharacterName').value);
+  return JSON.stringify(parts);
+}
 function markButtonPending(button, pending){
   pending.add(button);
   button.setAttribute('aria-busy','true');
@@ -1014,7 +1028,9 @@ function addButtonFeedback(button,key){
     pendingButtons.set(key,pending);
     markButtonPending(button,pending);
     try{
+      const target=operationTarget(button.id);
       await afterButtonPaint();
+      if(button.disabled||target!==operationTarget(button.id))return notify('操作対象または状態が変わったため中止しました。');
       await handler.call(button,event);
     }catch(error){
       notify(error);
