@@ -2,11 +2,13 @@
 
 [日本語](README/README.ja.md)
 
+**v0.36.0 Public Beta**
+
 FacialForge is an add-on for Blender and Loopcut for capturing facial references, generating and reviewing expression images, and creating or refining facial shape keys.
 
 ## Install
 
-1. Download the installable `facial_forge_probe-<version>.zip` from the assets of a [GitHub release](https://github.com/hossan-tk9004/FacialForge/releases).
+1. Download the installable `FacialForge-<version>.zip` from the assets of a [GitHub release](https://github.com/hossan-tk9004/FacialForge/releases).
 2. In Blender or Loopcut, open **Preferences → Add-ons → Install from Disk**, select the ZIP, and enable **FacialForge**.
 3. Open the 3D View sidebar and select **Facial Forge → Open Facial Forge**.
 
@@ -59,4 +61,6 @@ The front preview uses a temporary Blender scene. FacialForge removes it when th
 
 ## Licenses
 
-See the [project license](LICENSE) and the bundled Blender Agent Skills [license](vendor/blender-skills/LICENSE) and [source revision](vendor/blender-skills/UPSTREAM.json).
+FacialForge is licensed under the GNU General Public License, version 3 or any later version (`GPL-3.0-or-later`). See the [project license](LICENSE).
+
+The bundled Blender Agent Skills are licensed under MIT. See their [license](vendor/blender-skills/LICENSE) and [source revision](vendor/blender-skills/UPSTREAM.json).

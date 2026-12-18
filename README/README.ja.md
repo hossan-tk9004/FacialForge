@@ -1,12 +1,14 @@
 # FacialForge
 
+**v0.36.0 Public Beta**
+
 [English](../README.md)
 
 FacialForgeは、顔の参照画像の撮影、表情画像の生成とレビュー、顔のシェイプキーの作成と修正を行うBlender・Loopcut用アドオンです。
 
 ## インストール
 
-1. [GitHub Releases](https://github.com/hossan-tk9004/FacialForge/releases) のリリースに添付されたインストール用 `facial_forge_probe-<version>.zip` をダウンロードします。
+1. [GitHub Releases](https://github.com/hossan-tk9004/FacialForge/releases) のリリースに添付されたインストール用 `FacialForge-<version>.zip` をダウンロードします。
 2. BlenderまたはLoopcutの **Preferences → Add-ons → Install from Disk** でZIPを選択し、**FacialForge** を有効にします。
 3. 3Dビューのサイドバーから **Facial Forge → Open Facial Forge** を押します。
 
@@ -59,4 +61,6 @@ Unreal Engine 5.9にMetaHumanをインポートし、標準MCPのPythonとScene 
 
 ## ライセンス
 
-[本体のライセンス](../LICENSE)と、同梱するBlender Agent Skillsの[ライセンス](../vendor/blender-skills/LICENSE)・[取り込み元](../vendor/blender-skills/UPSTREAM.json)を参照してください。
+FacialForge本体は、GNU General Public Licenseのバージョン3またはそれ以降（`GPL-3.0-or-later`）で配布します。[本体のライセンス全文](../LICENSE)を参照してください。
+
+同梱するBlender Agent SkillsはMITライセンスです。[ライセンス全文](../vendor/blender-skills/LICENSE)と[取り込み元](../vendor/blender-skills/UPSTREAM.json)を参照してください。
