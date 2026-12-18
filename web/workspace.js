@@ -138,14 +138,15 @@ function notify(message){
   clientNotices.length=Math.min(clientNotices.length,20);
   renderLog();
 }
-async function rawCommand(body){
+async function rawCommand(body,switching=false){
   if(state?.characterScope&&body.character_scope===undefined)body={...body,character_scope:state.characterScope};
-  const response=await fetch('api/command',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+  const response=await fetch('api/command',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body),
+    signal:switching||body.action==='edit'?AbortSignal.timeout?.(15000):undefined});
   if(!response.ok)throw Error('Loopcutへの接続に失敗しました: '+response.status);
   const {command_id}=await response.json();
   return new Promise((resolve,reject)=>{
     const timer=setTimeout(()=>{waiting.delete(command_id);reject(Error('処理の応答待ちです。ログと実行状態を確認してください（撮影中は画面更新が止まる場合があります）'));},180000);
-    waiting.set(command_id,{resolve,reject,timer});
+    waiting.set(command_id,{resolve,reject,timer,switching,action:body.action});
   });
 }
 function queueEdit(body){
@@ -169,6 +170,56 @@ function flush(){
   }
   return pendingEdits;
 }
+const workspaceLoading=$('workspaceLoading');
+workspaceLoading.oncancel=event=>event.preventDefault();
+style.textContent+=`
+#workspaceLoading{width:min(360px,90vw);padding:22px 26px;border:1px solid #526988;border-radius:12px;background:#152135;color:#edf4ff;box-shadow:0 14px 48px #060c1b66;text-align:center;cursor:wait}
+#workspaceLoading::backdrop{background:rgba(217,225,236,.23);cursor:wait}
+#workspaceLoading strong{display:flex;align-items:center;justify-content:center;gap:10px;font-size:15px}
+#workspaceLoadingTarget:not(:empty){margin-top:9px;color:#bed5f4;overflow-wrap:anywhere}
+#workspaceLoading progress{display:block;width:100%;height:6px;margin-top:16px;accent-color:#73aaff}
+body:has(#workspaceLoading[open]){overflow:hidden}
+@media(prefers-reduced-motion:no-preference){
+  #workspaceLoading:not([open]),#workspaceLoading:not([open])::backdrop{opacity:0}
+  #workspaceLoading,#workspaceLoading::backdrop{transition:opacity .12s,display .12s allow-discrete,overlay .12s allow-discrete}
+}
+`;
+function loadingStage(title,name=''){
+  $('workspaceLoadingTitle').textContent=title;
+  $('workspaceLoadingTarget').textContent=name;
+  if(!workspaceLoading.open)workspaceLoading.showModal();
+}
+function workspaceImages(){
+  const images=[...$(selected==='Neutral'?'neutralAngles':'reviewAngles').querySelectorAll('img')];
+  const list=$('poseList'), bounds=list.getBoundingClientRect();
+  for(const img of list.querySelectorAll('img')){
+    const rect=img.getBoundingClientRect();
+    if(rect.height && rect.bottom>Math.max(0,bounds.top) && rect.top<Math.min(innerHeight,bounds.bottom))images.push(img);
+  }
+  return images;
+}
+async function waitForWorkspaceImages(){
+  loadingStage('表情画像を読み込み中…',state.config.characterName);
+  const seen=new Set();
+  let timer;
+  const timeout=new Promise(resolve=>{timer=setTimeout(()=>resolve(false),20000);});
+  try{
+    // A newer snapshot can replace the cards while a previous image is decoding.
+    for(;;){
+      const images=workspaceImages().filter(img=>!seen.has(img));
+      if(!images.length)break;
+      const ready=Promise.all(images.map(img=>{
+        seen.add(img);
+        return img.decode().catch(()=>{}); // The individual card displays its own load error.
+      })).then(()=>true);
+      if(!await Promise.race([ready,timeout])){
+        notify('画像の読み込みに時間がかかっています。残りの画像は引き続き読み込みます。');
+        break;
+      }
+      await afterButtonPaint();
+    }
+  }finally{clearTimeout(timer);}
+}
 async function act(action,extra={}){
   if(state?.projectStatus?.status==='missing'&&!['pick_work_folder','open_default_workspace','set_work_folder'].includes(action)){
     notify('作業フォルダを選択してください');return false;
@@ -178,17 +229,35 @@ async function act(action,extra={}){
   if(mirror){pendingMirror={operation:action,operation_id:crypto.randomUUID(),status:'running',total:action==='mirror'?5:1,completed:0,requests:0,failed:0,cancelled:0};renderStatus();}
   const pose=selected, folder=workFolderDraft;
   const character_scope=state?.characterScope;
+  const switching=['select_character','create_character','duplicate_character','set_work_folder','pick_work_folder','open_default_workspace'].includes(action);
+  if(switching&&workspaceLoading.open)return false;
   const autoApply=['preview','capture','generate','generate_all','regenerate','prompt','prompt_checked','prepare_sculpt','sculpt','derive_mouth_close','prepare_sculpt_all','sculpt_all','apply_revision','clear_shape_history','reload_shapes','mirror','flip_angle','open_work_folder','reset_modeling_instructions','rig_start','rig_prompt','mirror_shape'].includes(action);
   try{
+    if(switching){
+      loadingStage(action==='pick_work_folder'?'作業フォルダを選択・読み込み中…':
+        action==='duplicate_character'?'キャラクターを複製中…':
+        extra.name?'キャラクターを読み込み中…':'作業フォルダを読み込み中…',extra.name);
+      await afterButtonPaint();
+    }
     if(state?.projectStatus?.status!=='missing')await flush();
     const command={action,pose,...extra,...(mirror?{operation_id:pendingMirror.operation_id}:{}),...(autoApply&&folder!==null?{work_folder:folder}:{})};
-    const result=await rawCommand({...command,...(character_scope?{character_scope}:{})});
+    const result=await rawCommand({...command,...(character_scope?{character_scope}:{})},switching);
+    if(switching && (action!=='pick_work_folder'||state.characterScope!==character_scope))await waitForWorkspaceImages();
     if(result?.existingCharacter)window.alert('既存のキャラフォルダを選択しました');
     if((autoApply||action==='set_work_folder')&&folder===workFolderDraft){workFolderDraft=null;$('workFolder').value=state.config.workFolder||'';}
     return true;
   }
-  catch(e){notify(e);return false;}
-  finally{if(mirror){pendingMirror=null;renderStatus();}}
+  catch(e){
+    if(action==='set_work_folder'&&folder===workFolderDraft){
+      workFolderDraft=null;
+      $('workFolder').value=state.config.workFolder||'';
+    }
+    notify(e);return false;
+  }
+  finally{
+    if(switching)workspaceLoading.close();
+    if(mirror){pendingMirror=null;renderStatus();}
+  }
 }
 function download(name,body,type='text/plain'){
   const url=URL.createObjectURL(new Blob([body],{type}));const a=document.createElement('a');a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
@@ -664,7 +733,7 @@ function applySnapshot(next){
   initializeGenerationFold(next);
   const switched=state&&(next.characterScope!==state.characterScope||next.config.workFolder!==state.config.workFolder||next.config.outputRoot!==state.config.outputRoot);
   if(switched){
-    workFolderDraft=null;pendingVersions.clear();checkedExpressions.clear();lastList='';
+    workFolderDraft=null;pendingVersions.clear();checkedExpressions.clear();lastList='';lastDetail='';
     clearTimeout(editTimer);draft={};profileDraft=null;pendingPoseSelection=null;
     $('newCharacter').style.display='none';
   }
@@ -706,11 +775,13 @@ function applySnapshot(next){
 async function poll(){
   if(inFlight)return;inFlight=true;
   try{
-    const response=await fetch('api/state');if(!response.ok)throw Error('未接続');const next=await response.json();transportOK=true;
+    const response=await fetch('api/state',{signal:AbortSignal.timeout?.(15000)});if(!response.ok)throw Error('未接続');const next=await response.json();transportOK=true;
     applySnapshot(next);
     for(const result of next.commands||[]){
       const entry=waiting.get(result.id);
       if(!entry)continue;
+      // Opening the native picker is acknowledged before the selection is applied.
+      if(entry.action==='pick_work_folder'&&result.ok&&next.folderPicking)continue;
       clearTimeout(entry.timer);waiting.delete(result.id);
       if(result.ok)entry.resolve(result);
       else entry.reject(Object.assign(new Error(result.error),{logged:true}));
@@ -719,7 +790,14 @@ async function poll(){
     syncInterruptedJobs(next);
     syncUeMetahumanDialog(next.ueCapture);
     if(!usageRequested){usageRequested=true;rawCommand({action:'ui_ready'}).catch(notify);}
-  }catch(e){transportOK=false;renderSculptStatus(null);$('connectionBadge').textContent='● Blender未接続 — アドオンから開き直してください';$('connectionBadge').classList.add('off');}
+  }catch(e){
+    for(const [id,entry] of waiting){
+      if(!entry.switching&&!(workspaceLoading.open&&entry.action==='edit'))continue;
+      clearTimeout(entry.timer);waiting.delete(id);
+      entry.reject(Error('切り替え結果を取得できませんでした。再接続後に作業フォルダとキャラクターを確認してください。'));
+    }
+    transportOK=false;renderSculptStatus(null);$('connectionBadge').textContent='● Blender未接続 — アドオンから開き直してください';$('connectionBadge').classList.add('off');
+  }
   finally{inFlight=false;}
 }
 let recoveryRequired=false;
@@ -980,7 +1058,10 @@ let drag=null;for(const[id,target]of [['modelResize','upperStage'],['dockResize'
   handle.onpointermove=e=>{if(drag?.id!==id)return;const h=drag.height+(e.clientY-drag.y)*(target==='bottomDock'?-1:1);if(target==='upperStage')upperHeight=h;else dockHeight=h;sizes();};
   handle.onpointerup=handle.onpointercancel=()=>drag=null;
 }
-poll();setInterval(poll,900);
+loadingStage('ワークスペースを読み込み中…');
+poll().then(()=>{if(state?.poses&&!recoveryRequired)return waitForWorkspaceImages();})
+  .catch(notify).finally(()=>workspaceLoading.close());
+setInterval(poll,900);
 
 $('workFolder').oninput=()=>{workFolderDraft=$('workFolder').value;renderStatus();};
 $('workFolder').onblur=()=>{if(workFolderDraft!==null&&workFolderDraft.trim())act('set_work_folder',{path:workFolderDraft});};
@@ -1030,7 +1111,7 @@ function addButtonFeedback(button,key){
     try{
       const target=operationTarget(button.id);
       await afterButtonPaint();
-      if(button.disabled||target!==operationTarget(button.id))return notify('操作対象または状態が変わったため中止しました。');
+      if(workspaceLoading.open||button.disabled||target!==operationTarget(button.id))return notify('操作対象または状態が変わったため中止しました。');
       await handler.call(button,event);
     }catch(error){
       notify(error);
@@ -1051,8 +1132,7 @@ style.textContent+=`
 @media(prefers-reduced-motion:reduce){.forgeButtonPending::after{animation-duration:2s}}
 `;
 for(const ids of [
-  ['recoverPickFolder','pickWorkFolder'],['recoverDefaultFolder'],['openWorkFolder'],['createCharacter'],
-  ['confirmCharacterScene'],['duplicateCharacter'],['reloadMeshes','reloadCaptureMeshes'],
+  ['openWorkFolder'],['confirmCharacterScene'],['reloadMeshes','reloadCaptureMeshes'],
   ['loadDataset'],['captureUE'],['startUeMetahuman','cancelUeMetahuman'],['restoreDatasetIndex'],
   ['loadNeutral'],['neutralCaptureDetail'],['neutralPreview'],['autoCodex'],['copyOppositeSettings'],
   ['simulateBatch','runSelectedBatches','runAllBatches','generatePose','generatePoseAll','regenAll'],

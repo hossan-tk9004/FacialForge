@@ -254,4 +254,11 @@ Enterで改行できます"></textarea></div>
     <button id="cancelUeMetahuman" type="button">キャンセル</button>
   </div>
 </dialog>
+<dialog id="workspaceLoading" aria-labelledby="workspaceLoadingTitle" aria-describedby="workspaceLoadingTarget">
+  <div role="status">
+    <strong><span class="forgeSpinner" aria-hidden="true"></span><span id="workspaceLoadingTitle">ワークスペースを読み込み中…</span></strong>
+    <div id="workspaceLoadingTarget"></div>
+    <progress aria-label="読み込み中"></progress>
+  </div>
+</dialog>
 <script src="workspace.js"></script></body></html>
