@@ -1,7 +1,10 @@
+# SPDX-FileCopyrightText: 2026 giken-hos
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 bl_info = {
     "name": "FacialForge",
     "author": "Facial Reference Project",
-    "version": (0, 35, 3),
+    "version": (0, 36, 0),
     "blender": (4, 2, 0),
     "location": "3D View > Sidebar > Facial Forge",
     "description": "Loopcut HTML workspace for facial references, review and weighted Shape Keys",

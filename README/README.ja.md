@@ -1,62 +1,177 @@
 # FacialForge
 
-[English](../README.md)
+- 本文はAIで下書きし、制作者が最終校正を行います。目次は制作者が設定しました。
+- **v0.36.0 Public Beta** · [English](../README.md)
 
-FacialForgeは、顔の参照画像の撮影、表情画像の生成とレビュー、顔のシェイプキーの作成と修正を行うBlender・Loopcut用アドオンです。
+## 目次
 
-## インストール
+- [FacialForge概要](#facialforge概要)
+  - [Loopcutとは](#loopcutとは)
+    - [Loopcut経由で使う意図](#loopcut経由で使う意図)
+  - [Unreal Engine MCPで元の表情集を作る](#unreal-engine-mcpで元の表情集を作る)
+- [インストール方法](#インストール方法)
+- [環境設定](#環境設定)
+- [使い方](#使い方)
+  - [MetaHumanから表情集を作る](#metahumanから表情集を作る)
+  - [対象モデルのNeutralを撮影する](#対象モデルのneutralを撮影する)
+  - [表情画像を生成・承認する](#表情画像を生成承認する)
+  - [表情を造形し、結果を確認する](#表情を造形し結果を確認する)
+  - [その他の便利な機能](#その他の便利な機能)
+- [ライセンス](#ライセンス)
 
-1. [GitHub Releases](https://github.com/hossan-tk9004/FacialForge/releases) のリリースに添付されたインストール用 `facial_forge_probe-<version>.zip` をダウンロードします。
-2. BlenderまたはLoopcutの **Preferences → Add-ons → Install from Disk** でZIPを選択し、**FacialForge** を有効にします。
-3. 3Dビューのサイドバーから **Facial Forge → Open Facial Forge** を押します。
+## FacialForge概要
 
-WindowsのBlender 5.1.1とLoopcut（Blender 5.2.2）で、ZIPからのインストールとアドオンの再読み込みを確認しています。
+- **ARKit対応の52表情のブレンドシェイプ**を作るBlender・Loopcut用アドオンです。
+- LoopcutとCodex、または通常のBlenderとCodex／BlenderMCPを使います。
+- MetaHumanの表情集をお手本に、対象キャラのNeutral画像から各表情の参考画像を生成します。
+- 画像を確認・承認すると、造形AIが画像を参照してメッシュを変形します。
+- 造形結果はBlenderのシェイプキーとして確認できます。
 
-## 使いはじめる
+![mouthFunnelの制作例。MetaHumanのお手本と対象キャラのNeutralから参考画像を生成・承認し、造形したシェイプキーをBlenderで確認](images/facialforge-overview.png)
 
-1. **Setting / 撮影・入力** で作業フォルダを選びます。初回起動時には、ドキュメントに既定の作業フォルダを作成できます。
-2. 撮影するメッシュを選びます。Neutralの正面プレビューで構図を調整し、5方向を撮影します。
-3. 表情画像を生成するときは、別途用意した対応参照セットの `manifest.json` を指定します。
-4. 生成した画像を確認・承認し、変形対象メッシュを選んで造形を開始します。
+### Loopcutとは
 
-Loopcutで造形するときは、Loopcutの接続設定を使います。通常のBlenderから自動造形する場合は、Codexと接続済みのBlenderMCPサーバーが必要です。画像生成や自動造形を実行すると、選択した画像や指示が設定した経路へ送られ、利用枠やクレジットを消費する場合があります。
+- BlenderのシーンをAIで操作できる、Blenderベースのアプリです。
+- FacialForgeはLoopcutで接続したCodexへ造形を依頼できます。
+- [Loopcut公式ダウンロード](https://loopcut.org/download) · [Loopcut本体のREADME](https://github.com/Samffprice/loopcut#readme)
 
-Codexの実行ファイルは、FacialForgeを開くと自動検出します。FacialForgeを開いたままCodexをインストールした場合は、**Setting / 撮影・入力** の **再検出** を押してください。
+#### Loopcut経由で使う意図
 
-## MetaHumanの表情セットを撮影する
+- Blenderの画面でモデルを見ながら、AIに直接プロンプトを送れます。
+- 造形中も、FacialForgeから「唇の厚みを保って」などの[追加指示](Features.ja.md#loopcutで造形中に追加指示を送る)を送れます。
+- AIはBlenderMCPを介さず、Loopcut内蔵のツールでBlenderを直接操作します。シーンを調べ、メッシュを編集し、ビューポートで結果を確認できます。
+- AIとBlenderのやり取りを減らし、トークン消費を抑えることも導入の狙いです。
 
-Unreal Engine 5.9にMetaHumanをインポートし、標準MCPのPythonとScene Captureを有効にします。FacialForgeはCodexのMCP設定にある `unreal-mcp` のローカルHTTP接続先を使います。**Setting / 撮影・入力** の **新しく生成（UE）** を押します。候補が複数ある場合は、撮影するMetaHumanを選びます。撮影開始時に現在のレベルを閉じ、未保存の変更を破棄して撮影を開始します。撮影後は元のレベルの最終保存状態を開きます。一度も保存したことがないレベルの場合は、新しい空レベルを開きます。検証に通った270枚は作業フォルダ内の新しいセットに保存され、選択中のキャラに読み込まれます。
+> **開発時の比較**<br>
+> 最適化後の計測では、BlenderMCPのほうが入力トークンが少なく、造形も短時間で終わりました。
 
-## 参照セットの形式
+| 造形の実行先 | 入力トークン（キャッシュ分を除く） | 造形時間 |
+|---|---:|---:|
+| Loopcut | 88,311 | 7分24秒 |
+| BlenderMCP | 43,841 | 4分34秒 |
 
-元の表情参照セットと、対象キャラクターのNeutral撮影画像は別のフォルダに置きます。参照セット直下に `manifest.json` を作り、`Neutral` と生成したい表情を登録します。以下は `jawOpen` だけを生成する場合の例です。
+- 同じモデルと5方向の画像を使い、Astra 6.3 Highで `jawOpen` を各1回造形した記録です。
+- 独立品質チェックは含みません。結果は表情や実行環境によって変わります。
+- 今後はLoopcut経由のサポートを終了し、BlenderMCPに一本化する可能性があります。現時点では両方の経路が使えます。
 
-```json
-{
-  "angle_order": ["front", "left_45", "right_45", "left_90", "right_90"],
-  "poses": [
-    {"pose_id": "Neutral", "record": "poses/Neutral/pose.json"},
-    {"pose_id": "jawOpen", "record": "poses/jawOpen/pose.json"}
-  ]
-}
-```
+### Unreal Engine MCPで元の表情集を作る
 
-各 `pose.json` に、表情係数の `arkit_coefficients` と、5方向分の `images` を記載します。Neutralの表情係数は `{}` にします。画像ごとに `angle`、`path`、PNGファイルのSHA-256ハッシュを小文字で記載した `sha256` を指定します。たとえば `jawOpen` の正面なら `{"angle":"front","path":"poses/jawOpen/front.png","sha256":"<front.pngのハッシュ>"}` です。同じ形式で残り4方向を追加します。
+- UE 5.9の標準MCPで、MetaHumanの表情を5方向ずつ撮影できます。
+- 対応する表情集があれば、UEを起動せずに画像生成とブレンドシェイプの作成に進めます。
 
-`record` と画像の `path` は、どちらも `manifest.json` のあるフォルダからの相対パスです。GUIの参照プレビューにも表示するため、PNGは `poses/<pose_id>/<angle>.png` に配置します。左右は撮影対象本人から見た方向です。セットを用意したら **Setting / 撮影・入力** で `manifest.json` を指定します。
+## インストール方法
 
-## 既存の作業フォルダ
+1. [GitHub Releases](https://github.com/hossan-tk9004/FacialForge/releases) の **Assets** から `FacialForge-0.36.0.zip` を入手します。
+2. BlenderまたはLoopcutで **Edit → Preferences → Add-ons** を開き、右上の **⌄ → Install from Disk...** からZIPを選びます。
 
-**Setting / 撮影・入力** でキャラを選択します。新しい作業フォルダでは `default` から始まります。**＋新規キャラ** でキャラを作り、同名フォルダがあればそのフォルダを選択します。作業データは `＜作業フォルダ＞/＜キャラ名＞/outputs` に保存します。旧構成の `＜作業フォルダ＞/outputs` は `default` として開きます。標準の参照セットは作業フォルダ直下の `ARKit-FacialReferenceSet` で、キャラごとに別の参照セットも指定できます。
+   ![BlenderのAdd-ons画面。右上のメニューにあるInstall from Diskを選択](images/install.png)
 
-旧アドオン `loopcut_image_probe` から更新する場合は、旧版を無効化してからFacialForgeを有効にします。既存の作業フォルダを指定すると、設定・画像・中断ジョブを読み込めます。造形を再開するには、対応する作業用 `.blend` も保持してください。
+3. **FacialForge** を有効にします。両方のアプリで使う場合は、それぞれに導入します。
+4. 3Dビューで **N** を押し、**Facial Forge → Open Facial Forge** を選びます。
 
-参照セットの `manifest.json` が見つからない場合も、採用画像の選択、承認、メモ、ウエイトを保持します。元のフォルダに表情記録とPNGが揃っていれば、**参照セットの索引を復元**を使えます。元のファイルが揃わない場合は、設定から参照セットを指定し直してください。
+   ![3DビューのサイドバーにあるOpen Facial ForgeとReload Facial Forge](images/open-facialforge.png)
 
-## プレビューと自動保存
+- WindowsのBlender **5.1.1** とLoopcut **5.2.2** で回帰テストを実施しています。
+- 旧版 `loopcut_image_probe` から更新する場合は、旧版を無効にし、FacialForgeで既存の作業フォルダを指定します。
 
-正面プレビューには一時シーンを使い、プレビューを閉じたときや作業用 `.blend` の保存前に削除します。プレビュー中にBlenderの自動保存が実行された後にクラッシュした場合、復旧ファイルに一時シーンが含まれることがあります。
+## 環境設定
+
+### ChatGPTのプランと利用枠
+
+- CodexにChatGPTアカウントでログインします。
+- 画像生成と造形用のAstraが利用できるか確認します。対象プランではPlusからAstraを使えます。
+- まず1表情を試します。多数の表情を繰り返し造形する場合は、利用枠に応じてProを検討します。
+- 選択した実行経路に画像や指示が送信されます。[OpenAIのCodexとAstraの利用条件](https://help.openai.com/en/articles/20001275-agentic-tools-in-chatgpt)
+
+### Loopcutで使う場合
+
+- Loopcutの設定で **ChatGPTでサインイン** します。[Loopcutの接続ガイド](https://loopcut.org/integrations/chatgpt) · [Loopcut本体のREADME](https://github.com/Samffprice/loopcut#readme)
+- FacialForgeの **Blenderへのモデリング指示 → 実行先** で **Loopcut標準Astra経路** を選びます。
+- 画像生成に使うCodexは **接続先 Codex** で確認できます。
+
+### 通常のBlenderで使う場合
+
+1. **Blender 5.1以降** と [Blender Labの公式インストール手順](https://www.blender.org/lab/mcp-server/#installation) を並べて開きます。
+2. **1回目** は、画像のオレンジ枠の **Drag and Drop into Blender** をBlenderの画面にドラッグ＆ドロップします。Blender Labリポジトリを追加します。
+3. **2回目** は、同じボタンをもう一度ドロップします。Blender側のMCPアドオンをインストールします。
+
+[<img src="images/blender-lab-drag-drop.png" width="540" alt="Blender LabのInstallationページ。Add-on欄のDrag and Drop into Blenderがオレンジ枠のボタンです">](https://www.blender.org/lab/mcp-server/#installation)
+
+- Blenderの **Preferences → Add-ons** でMCPアドオンを確認し、設定から接続を開始します。
+- Codex側にも別途MCPサーバーを導入・登録します。[設定の詳細](Setup.ja.md#通常のblenderで接続する)
+- FacialForgeの **Blenderへのモデリング指示 → 実行先** で **CODEXからBlenderMCP経路** を選びます。
+
+### Unreal Engineで表情集を撮影する場合
+
+- Epic Games Launcherから **UE 5.9** をインストールします。[UEのインストール](https://dev.epicgames.com/documentation/unreal-engine/install-unreal-engine)
+- **Edit → Plugins** で **Unreal MCP**、Python実行、Scene Captureを有効にします。まとめて有効にする場合は **All Toolsets** を使います。
+- エディターを再起動し、MCPサーバーの起動を確認します。[Epic Games公式のUnreal MCP設定](https://dev.epicgames.com/documentation/unreal-engine/unreal-mcp-in-unreal-editor) · [FacialForgeのUE接続設定](Setup.ja.md#unreal-engineを接続する)
+
+## 使い方
+
+### MetaHumanから表情集を作る
+
+- 空のUEプロジェクトにQuixel Bridgeから対応するMetaHumanを追加します。
+- FacialForgeは **Content → MetaHumans**（`/Game/MetaHumans`）以下から撮影対象を探します。
+- **撮影前にUEの作業を保存してください。** 撮影開始時に、現在のレベルの未保存変更が破棄されます。
+- **MetaHuman表情セット → 新しく生成（UE）** を押します。1体なら自動で撮影を始めます。複数なら撮影するキャラを選びます。
+
+![SettingのMetaHuman表情セット欄。読み込みの右にある新しく生成（UE）](images/metahuman-capture.png)
+
+- 52表情、Neutral、補助ポーズの54ポーズを撮影します。キャラの配置、カメラ、ライトはFacialForgeが準備します。
+- [MetaHumanの準備から撮影・読み込みまで](MetaHuman.ja.md)
+
+### 対象モデルのNeutralを撮影する
+
+1. BlenderまたはLoopcutで自分のモデルを開き、無表情にします。
+2. FacialForgeで **Neutral** を選び、**撮影対象メッシュ** を指定します。
+3. **正面プレビュー** で範囲と位置を調整し、**この構図を使う** を押します。
+4. **Blenderで5方向撮影** を押します。
+
+![Neutralの撮影画面。正面プレビューとBlenderで5方向撮影のボタン、読み込み済みの5方向の画像](images/neutral-five-views.png)
+
+- [撮影するメッシュの選び方と正面プレビューの調整](UserGuide.ja.md#neutralを撮影する)
+
+### 表情画像を生成・承認する
+
+- 対象キャラの表情画像を作り、造形AIに見た目のお手本を渡します。
+- 表情一覧で作りたい表情を選び、**この表情の未生成画像を生成** を押します。
+- 複数表情は **画像生成設定・バッチ操作** でまとめて生成できます。
+- **左右対称** を使うと左表情の画像を右へ反転でき、右側のAI生成を省けます。
+- 気になる方向はFeedbackを書いて再生成します。
+- 問題のない画像は方向ごとに承認します。5方向とも確認できたら **5アングルすべて承認** を使います。
+
+![mouthFunnelの承認画面。各方向の上にMetaHumanのお手本、下に対象キャラの生成画像が並びます](images/expression-review.png)
+
+- [生成ボタン、履歴、Feedbackの使い分け](UserGuide.ja.md#表情画像を生成承認する)
+
+### 表情を造形し、結果を確認する
+
+- **Blenderへのモデリング指示** で変形対象メッシュと主変形メッシュを指定します。
+- 追加の造形指示は、全表情共通と表情別に入力できます。
+- 左右の対応表情はシェイプキーを反転転写できます。転写先のAI造形を省けます。
+- **Blenderで造形開始** を押します。全表情やチェックした表情もまとめて造形できます。
+
+![選択した表情の造形開始ボタンと実行先の表示](images/sculpt-start.png)
+
+- 独立品質チェックの後、**表情プレビュー** でBlender・Loopcutの形状を確認します。
+
+<img src="images/sculpt-review.png" width="360" alt="Blenderの3DビューでmouthFunnelを斜めから確認した例">
+
+- 修正が必要なら、指示を入力して **現在のシェイプを修正** または **neutralから作り直し** を選びます。
+- 修正候補を採用するときは **修正版のシェイプを適応** を押し、作業用 `.blend` を保存します。
+- [造形ボタンと候補の扱い](UserGuide.ja.md#表情を造形し結果を確認する) · [保存後の整理と中断再開](UserGuide.ja.md#保存と中断再開)
+
+### その他の便利な機能
+
+- [便利な機能の操作ガイドを開く](Features.ja.md)
+- [目・顎のジョイントとウエイトを作る](Features.ja.md#目と顎をジョイントで動かす)
+- [表情別のプロンプトを確認・保存する](Features.ja.md#造形の指示を使い分ける)
+- [画像生成とモデル編集のAIを選ぶ](Features.ja.md#画像生成とモデル編集のaiを選ぶ)
+  - 自動では画像生成に最新の対応Sol **中**、モデル編集に最新の対応Astra **高** を使います。Astra **中** は手動で選べます。
+- [キャラクターの設定・承認済み画像・履歴を複製する](Features.ja.md#キャラクターを複製する)
 
 ## ライセンス
 
-[本体のライセンス](../LICENSE)と、同梱するBlender Agent Skillsの[ライセンス](../vendor/blender-skills/LICENSE)・[取り込み元](../vendor/blender-skills/UPSTREAM.json)を参照してください。
+- FacialForge本体は **GPL-3.0-or-later** です。[本体のライセンス](../LICENSE)
+- 同梱のBlender Agent Skillsは **MIT** です。[ライセンス](../vendor/blender-skills/LICENSE) · [取り込み元](../vendor/blender-skills/UPSTREAM.json)
