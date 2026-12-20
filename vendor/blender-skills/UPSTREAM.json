@@ -1,0 +1,40 @@
+{
+  "repository": "https://github.com/EL4CTEO/blender-skills",
+  "commit": "b1b21dfb73bc40b874ebf2aa12645931bfed3523",
+  "license": "MIT",
+  "skills": [
+    "blender-core",
+    "blender-sculpting",
+    "blender-character-rigging",
+    "blender-asset-qa",
+    "blender-facial-shapekeys"
+  ],
+  "files": {
+    "LICENSE": "d81d0037e3a29a01ccfefaae420d5ba73e905cabf3995700e9075c7205c06cc5",
+    "README.md": "340ebfd733de976571962cd3ff5f60eac7a0c76393fa42d3bfffc0a0624e0ff1",
+    "shared/_bpyx.py": "90f44d70198b199cd922e4e57f7e55c56a3041d3a498ef7d444b019f9795d2ff",
+    "skills/blender-asset-qa/scripts/_bpyx.py": "90f44d70198b199cd922e4e57f7e55c56a3041d3a498ef7d444b019f9795d2ff",
+    "skills/blender-asset-qa/scripts/qa_check.py": "37d01051f98fdafd3a9f13f7525804174c68a7bacb446d5bd5b2f43fc2785cca",
+    "skills/blender-asset-qa/scripts/review_shots.py": "63da4d7a3a42e81b51773071bdad3eba74fcacd3cf54df4364bd5676ef24a647",
+    "skills/blender-asset-qa/SKILL.md": "968e4435eeba040f0952cc335c8e9e7182e1d7008aa4295f202ddb836fa49ec9",
+    "skills/blender-character-rigging/scripts/_bpyx.py": "90f44d70198b199cd922e4e57f7e55c56a3041d3a498ef7d444b019f9795d2ff",
+    "skills/blender-character-rigging/scripts/bind_mesh.py": "1da27ab64d659ee624ca4682ecba508b85fc9b3be32726279c74a689520b12b5",
+    "skills/blender-character-rigging/scripts/rig_check.py": "e1b53e9626e1ab58c94f5a97c88bcbad74b2f416bf685bf648ec83234b9a0acf",
+    "skills/blender-character-rigging/scripts/rigify_build.py": "66c242c512da7b10222feb859e11deb10a3c6273652eceb275357ccd7c8a6efc",
+    "skills/blender-character-rigging/scripts/stress_poses.py": "71998a915aa95e20c20ab64bd6faff97e2bb95f8a7e7d7a832fa7973567b6bb8",
+    "skills/blender-character-rigging/SKILL.md": "c10ccac932b023af9c3252e2a46b0bb9c8bb2cd706ecfcad0ae3ac8eba0a1a3d",
+    "skills/blender-core/references/api-changes-5x.md": "e34f2e39a97833d75b6177c2e281ff9481405efd88bfd2d67003560f0c421fe1",
+    "skills/blender-core/references/bpy-patterns.md": "ba7bbc708bf198bdcdfa59d9d41d830a4ae119c24ae9457830b73d9e818e2af8",
+    "skills/blender-core/scripts/_bpyx.py": "90f44d70198b199cd922e4e57f7e55c56a3041d3a498ef7d444b019f9795d2ff",
+    "skills/blender-core/scripts/env_report.py": "e628feed806dd265e0c1ce803d92591aac208a9f463d8c47cbb939476d3b347a",
+    "skills/blender-core/scripts/run_in_blender.py": "e97e078c1b52475d386af2b8f9d27c7578a55c250ccd43ff50bed9c33d380355",
+    "skills/blender-core/SKILL.md": "85c6161bf7a8e648735bd04957caba76f5e9c7b8506b38afd8496cc795563789",
+    "skills/blender-facial-shapekeys/scripts/_bpyx.py": "90f44d70198b199cd922e4e57f7e55c56a3041d3a498ef7d444b019f9795d2ff",
+    "skills/blender-facial-shapekeys/scripts/shapekeys.py": "ae309ebf193346df73628789529563a43269a4b629674f17c0dfc237e4bcc661",
+    "skills/blender-facial-shapekeys/SKILL.md": "8d86473487e06ddc97a745baa794573a2cc36319c28a426079fd328e0c35b7ea",
+    "skills/blender-sculpting/references/forms-and-bake-sources.md": "e55ecdd43201ec1bc530e0a8529c405ea53b94e79bf0dfde8b67d9995f52815e",
+    "skills/blender-sculpting/scripts/_bpyx.py": "90f44d70198b199cd922e4e57f7e55c56a3041d3a498ef7d444b019f9795d2ff",
+    "skills/blender-sculpting/scripts/sculpt_ops.py": "6adb0bcb4322900dad1b6f00c17c0f14507085e44017a3c162e26f29bcf8c7aa",
+    "skills/blender-sculpting/SKILL.md": "cc5fe10def24140f78a0911b5338c87c489cf38fe6c735385c64330705e1c738"
+  }
+}
