@@ -1,4 +1,27 @@
 """Mesh analysis and guarded candidate writes, for BlenderMCP sculpting."""
+from functools import lru_cache
+from heapq import nsmallest
+
+
+@lru_cache(maxsize=4)
+def _neutral_contact_data(basis_bytes, triangle_bytes, polygon_bytes):
+    """Cache immutable topology and Neutral overlaps across reviews of a key."""
+    import numpy as np
+    from mathutils.bvhtree import BVHTree
+
+    basis = np.frombuffer(basis_bytes, dtype=np.float64).reshape(-1, 3)
+    triangles = np.frombuffer(triangle_bytes, dtype=np.int32).reshape(-1, 3)
+    polygons = np.frombuffer(polygon_bytes, dtype=np.int32).tolist()
+    _, coincident = np.unique(basis, axis=0, return_inverse=True)
+    seam_ids = [set(row) for row in coincident.reshape(-1)[triangles].tolist()]
+    indices = triangles.tolist()
+
+    def overlaps(points):
+        tree = BVHTree.FromPolygons(points.tolist(), indices, all_triangles=True)
+        return {tuple(sorted((polygons[a], polygons[b]))) for a, b in tree.overlap(tree)
+                if a < b and polygons[a] != polygons[b] and seam_ids[a].isdisjoint(seam_ids[b])}
+
+    return overlaps, frozenset(overlaps(basis))
 
 
 def _selection(vertices, vertex_count):
@@ -168,18 +191,18 @@ class MeshData:
 
         return overlaps
 
-    def contacts(self, positions=None, *, edit=False):
+    def contacts(self, positions=None, *, edit=False, locate=False):
         """Summarize new polygon contacts in this mesh for independent review."""
         from collections import Counter
         import numpy as np
 
         end = self.current if positions is None else np.asarray(positions, dtype=float)
-        if end.shape != self.basis.shape or not np.isfinite(end).all():
+        if end.shape != self.basis.shape or not np.isfinite(end).all() or not np.isfinite(self.basis).all():
             raise ValueError('Expected finite coordinates for every vertex')
         if not len(self.triangles):
             return dict(half=0, full=0, groups=[])
-        overlaps = self._overlap_query(self.basis)
-        neutral = overlaps(self.basis)
+        overlaps, neutral = _neutral_contact_data(
+            self.basis.tobytes(), self.triangles.tobytes(), self.triangle_faces.tobytes())
         components = self.components(weld=True)
         face_components = np.zeros(int(self.triangle_faces.max()) + 1, dtype=np.int32)
         face_components[self.triangle_faces] = components[self.triangles[:, 0]]
@@ -196,6 +219,9 @@ class MeshData:
             counts = Counter(tuple(sorted((int(face_components[u]), int(face_components[v]))))
                              for u, v in pairs)
             summary['between_' + label] = sum(n for (a, b), n in counts.items() if a != b)
+            if locate:
+                summary['examples_' + label] = nsmallest(
+                    2, pairs, key=lambda pair: (face_components[pair[0]] == face_components[pair[1]], pair))
             groups |= counts
         summary['groups'] = sorted(groups.items(), key=lambda row: (-row[1], row[0]))[:3]
         return summary

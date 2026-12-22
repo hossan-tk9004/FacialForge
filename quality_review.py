@@ -115,21 +115,30 @@ def prepare(context,p,parent_folder):
     manifest['initial_key_hashes']=native_sculpt.geometry(manifest,context.scene)[1]
     manifest['quality_guard']=protected_state(context,manifest)
     manifest['quality_previous_findings']=''
+    manifest['quality_previous_issues']=[]
     if original.get('execution_route') == 'codex_blender_mcp' and not original.get('symmetry_transfer'):
         # Re-evaluate the actual key after cleanup or a previous review's corrections.
         from .modeling_tools import MeshData
+        from . import review_diagnostics
         revision = original.get('revision') or {}
         reports = manifest['quality_contacts'] = {}
+        locations = manifest['quality_locations'] = []
         for name in original['deformation_targets']:
             try:
-                mesh = MeshData(context.scene.objects[name], original['shape_key'], revision.get('source_key'))
-                reports[name] = mesh.contacts(edit=revision.get('mode') == 'edit')
+                obj = context.scene.objects[name]
+                mesh = MeshData(obj, original['shape_key'], revision.get('source_key'))
+                reports[name], examples = review_diagnostics.inspect(mesh, obj, manifest)
+                locations.extend(examples)
             except (ValueError, RuntimeError, OverflowError, MemoryError, KeyError) as exc:
                 reports[name] = dict(unavailable=type(exc).__name__)
+        priority = {'contact': 0, 'collapse': 1, 'flip': 2, 'stretch': 3}
+        locations.sort(key=lambda item: (priority[item['issue']], -item['weight']))
+        del locations[8:]
     if original.get('quality_review'):
         try:
             receipt=json.loads((parent/'quality-review.json').read_text(encoding='utf-8'))
             manifest['quality_previous_findings']=receipt.get('notes','')
+            manifest['quality_previous_issues']=receipt.get('issues',[])
             if original.get('execution_route')=='codex_blender_mcp':
                 manifest['previous_changes']=receipt.get('changes',{})
         except (OSError,ValueError):pass
@@ -183,6 +192,15 @@ def prompt(manifest):
     contacts = ''
     if manifest.get('execution_route') == 'codex_blender_mcp' and manifest.get('quality_contacts'):
         contacts = 'メッシュ内の新規交差候補（50%/100%、betweenは別部品間、groupsは部品ペア別ピーク。個別修正はaddedの増分を重点確認）。接触を含むので件数だけで修正・不合格にしない。5方向で実際の貫通を確認する。' + json.dumps(manifest['quality_contacts'],ensure_ascii=False) + '\n'
+    locations = manifest.get('quality_locations')
+    if locations:
+        contacts += ('局所候補。xyは各画像内で左上を原点とした0〜1の投影位置（遮蔽は未判定）。'
+                     'weight=0.5は中間強度のメッシュ局所座標。候補の実害を確認してから修正する。'
+                     + json.dumps(locations, ensure_ascii=False, separators=(',', ':')) + '\n')
+    previous = manifest.get('quality_previous_issues')
+    previous_findings = (json.dumps(previous, ensure_ascii=False, separators=(',', ':'))
+                         if previous and all(row['state'] != 'resolved' for row in previous)
+                         else manifest.get('quality_previous_findings', ''))
     return f'''Facial Forge — 独立した造形後確認担当。別担当が作成した表情 {pose} を点検する。
 造形担当の会話は引き継がない。作業シーン: {manifest['source_scene']}。編集できるのは {manifest['deformation_targets']} の既存キー {manifest['shape_key']} の座標だけ。
 画像1 completed-five: 造形後の5方向。画像2 neutral-five: キャラクター自身のNeutral。どちらも上段左からfront / left_45 / right_45、下段左からleft_90 / right_90 / 空欄。
@@ -200,30 +218,46 @@ Loopcutでは標準run_python、CODEXでは専用の検証済みBlenderMCPツー
 修正した場合はToolが5方向を再撮影して再確認担当へ渡す。古い画像だけで修正後の見た目を合格にしない。最大{MAX_ROUNDS}回で未解決はneeds_reviewとして止める。
 最後に次の関数で確認結果を必ず記録する。5方向を実際に確認し問題が解消した場合だけstatus='passed'へ変更する。未確認はnot_assessed、判断不能や未解決はneeds_review。
 from FacialForge import quality_review
-quality_review.record_review({folder!r},status='not_assessed',observed_angles=[],notes='観察結果・維持した表情・修正箇所・未解決箇所を簡潔に記入')
+quality_review.record_review({folder!r},status='not_assessed',observed_angles=[],notes='観察結果・維持した表情を簡潔に記入',issues=[])
+指摘がある場合はissuesに最大8件。各件にmesh（編集対象名）、view（観察した方向）、detail（部位と症状）、state（open、修正直後はrecheck、再確認で解消済みならresolved）を記録する。
 ユーザーによる本ジョブは自動承認済み。逐次承認は求めない。
 表情の意図・ユーザーの指示（左右反転の場合はsource_pose側の指示を左右反転して解釈し、Neutral維持領域も取り違えない）:
 {json.dumps(manifest['quality_sources'].get('intent',{}),ensure_ascii=False)}
 共通の追加指示:
 {manifest.get('additional_instructions','')}
 前回確認の指摘:
-{manifest.get('quality_previous_findings','')}
+{previous_findings}
 {_review_tools(manifest,folder)}{contacts}{blender_skills.section(manifest,'review')}
 {'Basisと比べた読み取り専用の幾何診断（自動不合格や自動修復の指示ではない）:'+json.dumps(manifest.get('skill_diagnostics',{}),ensure_ascii=False) if manifest.get('blender_skills',{}).get('enabled') else ''}
 '''
 
 
-def record_review(folder,status,observed_angles,notes):
+def record_review(folder,status,observed_angles,notes,*,issues=None):
     path=Path(folder);manifest=json.loads((path/'sculpt.json').read_text(encoding='utf-8'))
     if not manifest.get('quality_review') or bpy.context.scene.name!=manifest['source_scene']:raise ValueError('独立確認の対象が違います')
     if status not in ('passed','needs_review','not_assessed') or not isinstance(notes,str) or not notes.strip():raise ValueError('確認結果と根拠を記入してください')
     if not isinstance(observed_angles,list) or any(a not in weights_core.ANGLES for a in observed_angles):raise ValueError('確認したアングルが不正です')
+    findings = []
+    if issues is not None:
+        if not isinstance(issues, list) or len(issues) > 8:
+            raise ValueError('指摘は8件以内のリストで記録してください')
+        for issue in issues:
+            if (not isinstance(issue, dict) or issue.get('mesh') not in manifest['deformation_targets']
+                    or issue.get('view') not in observed_angles
+                    or issue.get('state') not in ('open', 'recheck', 'resolved')
+                    or not isinstance(issue.get('detail'), str) or not 0 < len(issue['detail'].strip()) <= 200):
+                raise ValueError('指摘の対象・方向・状態・詳細を確認してください')
+            findings.append({field: issue[field] for field in ('mesh', 'view', 'state', 'detail')})
     hashes=native_sculpt.geometry(manifest,bpy.context.scene)[1]
     changed=hashes!=manifest['quality_capture_hashes']
     if status=='passed' and set(observed_angles)!=set(weights_core.ANGLES):status='not_assessed'
+    if status == 'passed' and any(issue['state'] != 'resolved' for issue in findings):
+        status = 'needs_review'
     if changed and manifest.get('quality_read_only'):status='needs_review'
     elif changed:status='recapture_required'
     report=dict(status=status,observed_angles=observed_angles,notes=notes,geometry_hashes=hashes,changed=changed)
+    if findings:
+        report['issues'] = findings
     job=codex_sculpt._job
     if changed and job and path.resolve()==job['folder'].resolve() and job.get('review_changes'):
         report['changes']=job['review_changes']
@@ -233,8 +267,16 @@ def record_review(folder,status,observed_angles,notes):
 def passed(folder,manifest):
     try:
         report=json.loads((Path(folder)/'quality-review.json').read_text(encoding='utf-8'))
-        return report['status']=='passed' and bool(report.get('notes','').strip()) and set(report['observed_angles'])==set(weights_core.ANGLES) and report['geometry_hashes']==native_sculpt.geometry(manifest,bpy.data.scenes[manifest['source_scene']])[1] and report['geometry_hashes']==manifest['quality_capture_hashes']
-    except (OSError,ValueError,KeyError):return False
+        if (report['status'] != 'passed' or not report.get('notes', '').strip()
+                or set(report['observed_angles']) != set(weights_core.ANGLES)
+                or any(issue['state'] != 'resolved' for issue in report.get('issues', []))
+                or report['geometry_hashes'] != manifest['quality_capture_hashes']
+                or not protected_ok(bpy.context, manifest)):
+            return False
+        scene = bpy.data.scenes[manifest['source_scene']]
+        # geometry also rejects non-finite Shape Key coordinates.
+        return report['geometry_hashes'] == native_sculpt.geometry(manifest, scene)[1]
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):return False
 
 
 def protected_state(context,manifest):
