@@ -84,6 +84,13 @@ class MeshData:
         triangles.foreach_get('polygon_index', self.triangle_faces)
         self._components = {}
 
+    def surface_flow(self):
+        """Build once per snapshot. The result can also be held in job scratch."""
+        from .surface_flow import SurfaceFlow
+        if not hasattr(self, '_flow'):
+            self._flow = SurfaceFlow(self)
+        return self._flow
+
     def components(self, weld=False):
         """Return a local array of component IDs without merging any vertices in Blender."""
         import numpy as np
@@ -436,6 +443,8 @@ print(ff.inspect_target(folder))
 各Python呼び出しで必要に応じて m=ff.mesh_data(folder) を使い、m.basis / m.current / m.source（旧版がなければNone）、m.edges / m.triangles、m.components(weld=True)、m.region(bounds=..., component=..., weld=True) をBlender内の計算に使う。配列・隣接関係・全頂点は出力せず、必要な集計や少数の例だけを返す。
 指定キーへの書き込みは直接代入せず print(ff.write_candidate(folder, 候補配列, affected=編集許可範囲, protected=保護範囲)) を使う。範囲は頂点ID配列またはブールマスク。補助メッシュではtarget=対象名を指定する。保護範囲の検査と書き込み後の読み戻しを行う。
 各呼出で s=ff.scratch(folder)（補助はtarget=指定）を取得。解析した領域・マスク・候補配列をこの辞書に残し、同じ計算コードを再送せず差分だけ調整する。Blenderオブジェクトは入れない。中断・終了で破棄されるため再開時は現在のキーから必要分だけ再計算する。
+唇・まぶた・顎などの変形前に、対象部位を絞り s['flow']=m.surface_flow() を保存し、chains=s['flow'].loops(部位の頂点IDまたはマスク,minimum=5,limit=12) で長い順に四角面のエッジ列を取得。各列は順序付き頂点ID配列。m.basis[列]の位置から上下や内外を確認し、動かす範囲と保護範囲の特定に利用。三角面・分岐・境界で途切れ、部位名や閉曲線は保証されない。列がない箇所は従来の座標・接続解析を使う。
+可動側の列の一部をseedsとし、唇から頬や下顎から首などの軟部の移行部には候補=s['flow'].deform(base,target,seeds,region,radius,protected) を使う。baseは現在の候補、targetは目的の回転・移動を与えた全頂点座標（ともにローカル）。region内のエッジ距離でseedsからワールド単位radiusまで滑らかに減衰。protectedは通過・変更不可。重みだけなら .weights(seeds,region,radius,protected)。歯等の剛体は別扱い。同一座標でも上下唇・上下まぶたは別々に動かす。同じ皮膚の継ぎ目と確認できた頂点だけ変位を揃える。
 部位と保護範囲を特定したら m.check(positions=候補配列) で移動範囲・面反転・潰れ・過伸長を確認し、問題がなければ同じ呼出で直ちに書き込む。交差の網羅検査・中間強度の試算を先行しない。
 write_candidateの返値が基本検査と読み戻しの結果。正常なら再検査・微調整を繰り返さず、全対象の反映後に終了する。具体的な破綻や指示漏れだけ局所修正し、必要時のみ ff.check_deformation(folder) を使う。未確認箇所は部位と懸念を明記し独立5方向品質チェックに引き継ぐ。
 '''
