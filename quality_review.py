@@ -71,6 +71,45 @@ def capture_angle(context,folder,manifest,angle,route):
     return reference_view.capture_blender(str(folder),angle,value=1.)['image_path']
 
 
+@contextmanager
+def averaged_normal_preview(context, manifest):
+    """Recompute averaged shading normals for capture without moving vertices."""
+    face_flags = {}
+    modifiers = []
+    try:
+        for name in set(manifest['source_state']['capture_targets']) & set(manifest['deformation_targets']):
+            obj = context.scene.objects[name]
+            mesh = obj.data
+            if mesh not in face_flags:
+                flags = [False] * len(mesh.polygons)
+                mesh.polygons.foreach_get('use_smooth', flags)
+                face_flags[mesh] = flags
+                mesh.polygons.foreach_set('use_smooth', [True] * len(flags))
+                mesh.update()
+            modifier = obj.modifiers.new(name='FacialForge normal comparison', type='WEIGHTED_NORMAL')
+            modifiers.append((obj, modifier))
+            modifier.mode = 'FACE_AREA_WITH_ANGLE'
+            modifier.keep_sharp = False
+        context.view_layer.update()
+        yield
+    finally:
+        failures = []
+        for obj, modifier in reversed(modifiers):
+            try:
+                obj.modifiers.remove(modifier)
+            except (RuntimeError, ReferenceError, ValueError) as exc:
+                failures.append(exc)
+        for mesh, flags in face_flags.items():
+            try:
+                mesh.polygons.foreach_set('use_smooth', flags)
+                mesh.update()
+            except (RuntimeError, ReferenceError, ValueError) as exc:
+                failures.append(exc)
+        context.view_layer.update()
+        if failures:
+            raise RuntimeError('確認撮影で元のシェーディングを復元できませんでした') from failures[0]
+
+
 def images(context,folder,manifest,route):
     path=Path(folder);sources=manifest['quality_sources']
     assets=path/'images'/uuid4().hex;assets.mkdir(parents=True)
@@ -79,14 +118,23 @@ def images(context,folder,manifest,route):
     for row in [*sources['neutral'].values(),sources['front']]:
         if weights_core.sha(row['image'])!=row['image_sha256']:raise ValueError('確認用の固定画像が変更されています')
     before=native_sculpt.source_guard(context,manifest['ignored_new_keys']);paths={}
+    averaged_paths = {}
     with isolated(context,manifest):
         for angle in weights_core.ANGLES:
             source=capture_angle(context,path,manifest,angle,route);target=assets/('capture_'+angle+'.png');shutil.copyfile(source,target);paths[angle]=str(target)
+        if manifest.get('review_averaged_normals'):
+            with averaged_normal_preview(context, manifest):
+                for angle in weights_core.ANGLES:
+                    averaged_paths[angle] = capture_angle(context, path, manifest, angle, route)
     if not native_sculpt.same_guard(before,native_sculpt.source_guard(context,manifest['ignored_new_keys'])):raise ValueError('確認撮影で元の状態が変化しました。確認担当は開始していません')
     captures=tile_images.pack(paths,assets/'completed-five.png',size=600)
     neutral=tile_images.pack({a:r['image'] for a,r in sources['neutral'].items()},assets/'neutral-five.png',size=600)
     front=assets/'expression-intent.png';shutil.copyfile(sources['front']['image'],front)
     manifest['attachment_views']={name:dict(image=str(Path(image).resolve()),image_sha256=weights_core.sha(image),enabled=True) for name,image in [('completed-five',captures),('neutral-five',neutral),('expression-intent',str(front))]}
+    if averaged_paths:
+        averaged = tile_images.pack(averaged_paths, assets/'averaged-normals.png', size=600)
+        manifest['attachment_views']['averaged-normals'] = dict(
+            image=str(Path(averaged).resolve()), image_sha256=weights_core.sha(averaged), enabled=True)
     capture_record=dict(angles={a:dict(image=image,sha256=weights_core.sha(image)) for a,image in paths.items()},geometry_hashes=native_sculpt.geometry(manifest,context.scene)[1],route=route)
     core.write_json(path/'quality-captures.json',capture_record)
     manifest['quality_capture_hashes']=capture_record['geometry_hashes']
@@ -184,6 +232,21 @@ def prompt(manifest):
     contacts = ''
     if manifest.get('execution_route') == 'codex_blender_mcp' and manifest.get('quality_contacts'):
         contacts = 'メッシュ内の新規交差候補（50%/100%、betweenは別部品間、groupsは部品ペア別ピーク。個別修正はaddedの増分を重点確認）。接触を含むので件数だけで修正・不合格にしない。5方向で実際の貫通を確認する。' + json.dumps(manifest['quality_contacts'],ensure_ascii=False) + '\n'
+    repair_criteria = ('修正対象は局所的な凹凸・折れ・急な引きつれ、不自然な厚みや潰れ、'
+                       '歯・唇・眼球・補助メッシュの意図しない貫通、無関係な部位の変形に限定する。')
+    if 'averaged-normals' in (manifest.get('attachment_views') or {}):
+        confirmed_defects = ('明確な貫通、断面や輪郭で確認できる折れ・潰れ、保持領域の変形は'
+                             + ('未解決なら記録する。' if manifest.get('quality_read_only') else '局所修正する。'))
+        repair_criteria = (
+            '画像4 averaged-normals は、頂点位置を保ったまま面の法線を一時的に面積と角度で重み付けして平均化した5方向。'
+            '並びは画像1と同じ。通常表示に復元済み。陰影の確認に使い、完成形は画像1で判定する。\n'
+            + confirmed_defects +
+            '陰影だけが気になる箇所は画像1と4の同じ方向で比較する。'
+            '平均化で陰影が消え、貫通や明確な形状破綻が見当たらなければ、軽微な陰影として記録し、座標は変更しない。'
+            '通常表示で目立つ陰影や判断不能な箇所は、平均化で見えなくなってもその程度と判断根拠を記録する。'
+            '陰影が残ることだけで形状破綻と判定しない。\n'
+            '再確認では前回の修正と新たな破綻を確認する。軽微な陰影のための再修正は行わない。'
+        )
     return f'''Facial Forge — 独立した造形後確認担当。別担当が作成した表情 {pose} を点検する。
 造形担当の会話は引き継がない。作業シーン: {manifest['source_scene']}。編集できるのは {manifest['deformation_targets']} の既存キー {manifest['shape_key']} の座標だけ。
 画像1 completed-five: 造形後の5方向。画像2 neutral-five: キャラクター自身のNeutral。どちらも上段左からfront / left_45 / right_45、下段左からleft_90 / right_90 / 空欄。
@@ -193,7 +256,7 @@ def prompt(manifest):
 画像が欠けている・顔が写っていない・不鮮明で判断できない場合はnot_assessedとし、推測で修正しない。
 現在の開口量・口角位置・表情の強さ・キャラクター性を維持する。Neutralを形状の目標にせず、意図的な表情変形を戻さない。
 誇張・元からある非対称を欠陥と決めつけず、意図と破綻の区別がつかない箇所は修正せず報告する。
-修正対象は局所的な凹凸・折れ・急な引きつれ、不自然な厚みや潰れ、歯・唇・眼球・補助メッシュの意図しない貫通、無関係な部位の変形に限定する。
+{repair_criteria}
 撮影対象外の補助メッシュも変形対象にあれば幾何情報で確認する。表情全体を再造形したり、リファレンスへの再フィットをしない。
 問題がなければ無変更で終了する。{'今回は最終再確認。座標を変更せず未解決箇所だけ報告する。' if manifest.get('quality_read_only') else '必要箇所だけ同じキーで最小限修正する。別の修正版キーは作らない。'}
 Basis、元メッシュ、他のシェイプ、骨・ウェイト・モディファイア・材質・変換は保持。キー値は終了時0、他の値は元に戻す。
