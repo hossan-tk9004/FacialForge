@@ -168,11 +168,13 @@ def prepare(context, p, acknowledged='', revision=None):
                 'mapping':mapping, 'deformation_targets':deform, 'shape_key':key_name,
                 'revision':revision, 'ignored_new_keys':ignored, 'reference_profile':profile, 'framing':reference_capture['framing'],
                 'warnings_acknowledged':warnings, 'additional_instructions':model_handoff.additional_instructions(p),
-                'anatomy':anatomy_contract.contract(manual_review=True), 'mcp_used':False,
+                'anatomy':anatomy_contract.contract(pose=pose, image_free=bool(profile.get('shape_revision'))),
+                'mcp_used':False,
                 'render_comparisons':False, 'execution_auto_approval':True,
                 'geometry_mode':'Original scene and topology; independent FULL_COPY backup. Existing rig/modifiers/keys retained.'}
     from . import quality_review
-    manifest['blender_skills']=blender_skills.snapshot(getattr(p,'use_blender_skill',True) and not profile.get('modeling_symmetry'))
+    manifest['blender_skills']=blender_skills.snapshot(
+        getattr(p,'use_blender_skill',True) and not profile.get('modeling_symmetry'), expression=True)
     manifest['quality_sources']=quality_review.freeze(p,profile,folder) if not profile.get('modeling_symmetry') else {}
     core.write_json(folder/'blender-skills.json',manifest['blender_skills'])
     # Write recovery information before adding any keys.
@@ -249,11 +251,11 @@ Loopcut標準capture_viewport(user)を呼び、そのカメラ枠だけを取り
 開始時の点検で記録した警告: {json.dumps(manifest['warnings_acknowledged'], ensure_ascii=False)}
 
 {weights_core.prompt_section(manifest['reference_profile'])}
-{anatomy_contract.prompt_section(manual_review=True)}
+{anatomy_contract.job_prompt(manifest)}
 {shape_revisions.prompt_section(manifest)}
 ## ユーザーの造形追加指示（原文）
 {manifest['additional_instructions']}
-{blender_skills.section(manifest,'modelling')}
+{blender_skills.expression_section(manifest,'modelling')}
 '''
 
 

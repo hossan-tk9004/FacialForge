@@ -187,12 +187,12 @@ Basis、既存キー、mesh.vertices、トポロジー、変換、リグ、モ�
 {modeling_tools.prompt_section(folder)}
 
 {weights_core.prompt_section(manifest['reference_profile'])}
-{anatomy_contract.prompt_section(manual_review=True)}
+{anatomy_contract.job_prompt(manifest)}
 {shape_revisions.prompt_section(manifest)}
 
 ## ユーザー追加指示（原文）
 {manifest['additional_instructions']}
-{blender_skills.section(manifest,'modelling')}
+{blender_skills.expression_section(manifest,'modelling')}
 """
 
 

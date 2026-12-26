@@ -25,11 +25,27 @@ QAは新規に生じた破綻とNeutralからの意図的変形を区別。開�
 '''
 
 
-def snapshot(enabled):
+EXPRESSION_STAGES = {
+    'modelling': (
+        '大きな輪郭と厚みを先に整え、細部は最後に調整する。変形を必要な領域に絞り、周囲へ滑らかにつなぐ。'
+        '接近した上下唇・上下まぶたは別々に扱い、意図しない連動を避ける。全体の平滑化は行わない。'
+    ),
+    'review': (
+        '開口縁や分離された眼球・補助メッシュの境界は構造上の特徴として扱う。'
+        '厚みや連続性を保ち、局所修正後は隣接領域に新たな折れや潰れが生じていないか確認する。'
+    ),
+}
+
+
+def snapshot(enabled, *, expression=False):
     if not enabled:return dict(enabled=False)
+    names = NAMES if not expression else ('blender-core', 'blender-sculpting', 'blender-asset-qa', 'blender-facial-shapekeys')
     docs={};hashes={}
-    for name in NAMES:
-        path=ROOT/'skills'/name/'SKILL.md';body=path.read_text(encoding='utf-8');hashes[name]=hashlib.sha256(path.read_bytes()).hexdigest()
+    for name in names:
+        path=ROOT/'skills'/name/'SKILL.md';source=path.read_bytes();hashes[name]=hashlib.sha256(source).hexdigest()
+        if expression:
+            continue
+        body = source.decode('utf-8')
         selected=[];active=False
         for line in body.splitlines():
             if line.startswith('## '):active=line[3:] in SECTIONS[name]
@@ -39,14 +55,28 @@ def snapshot(enabled):
                 if not any(word in line.lower() for word in forbidden):selected.append(line)
         docs[name]='\n'.join(selected)[:6000]
         if name=='blender-sculpting':docs[name]+='\nFacial Forge用要約: 大きな輪郭・ボリュームを先に整え、次に筋肉や皮膚の連続性を扱い、細部は最後にする。マスク・対象領域を限定する考え方を使い、全体平滑化で表情を弱めない。'
-    return dict(enabled=True,commit=COMMIT,repository='https://github.com/EL4CTEO/blender-skills',hashes=hashes,
-                stages={stage:POLICY+'\n'+ '\n'.join('### '+name+'\n'+docs[name] for name in names) for stage,names in STAGES.items()})
+    bundle = dict(enabled=True, commit=COMMIT, repository='https://github.com/EL4CTEO/blender-skills', hashes=hashes)
+    if expression:
+        bundle.update(expression_version=1, stages=EXPRESSION_STAGES.copy())
+    else:
+        bundle['stages'] = {stage:POLICY+'\n'+ '\n'.join('### '+name+'\n'+docs[name] for name in names)
+                            for stage,names in STAGES.items()}
+    return bundle
 
 
 def section(manifest,stage):
     bundle=manifest.get('blender_skills') or {}
     if not bundle.get('enabled'):return ''
     return '\n## Use Blender Skill — '+stage+' / '+bundle['commit']+'\n'+bundle['stages'][stage]
+
+
+def expression_section(manifest, stage):
+    bundle = manifest.get('blender_skills') or {}
+    if not bundle.get('enabled'):
+        return ''
+    if not bundle.get('expression_version'):
+        return section(manifest, stage)
+    return '\n## Use Blender Skill — FacialForgeの局所変形ガイド\n' + bundle['stages'][stage] + '\n'
 
 
 def inspect_deformation(folder):

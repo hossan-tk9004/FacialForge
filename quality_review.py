@@ -112,6 +112,7 @@ def prepare(context,p,parent_folder):
     manifest.update(quality_review=True,quality_round=round_,production_job=str(root.resolve()),quality_parent=str(parent.resolve()),quality_read_only=round_==MAX_ROUNDS,
                     title=original['reference_profile']['pose_id']+' / 造形後の独立確認',requested_model=model,requested_effort=effort,quality_folder=str(path.resolve()))
     manifest.pop('attachment_views',None)
+    manifest.pop('skill_diagnostics',None)
     manifest['initial_key_hashes']=native_sculpt.geometry(manifest,context.scene)[1]
     manifest['quality_guard']=protected_state(context,manifest)
     manifest['quality_previous_findings']=''
@@ -134,7 +135,7 @@ def prepare(context,p,parent_folder):
                 manifest['previous_changes']=receipt.get('changes',{})
         except (OSError,ValueError):pass
     core.write_json(path/'sculpt.json',manifest)
-    if manifest.get('blender_skills',{}).get('enabled'):
+    if not manifest['reference_profile'].get('modeling_symmetry'):
         manifest['skill_diagnostics']=blender_skills.inspect_deformation(path)
         core.write_json(path/'skill-diagnostics.json',manifest['skill_diagnostics']);core.write_json(path/'sculpt.json',manifest)
     p.native_sculpt_job=str(path)
@@ -208,8 +209,8 @@ quality_review.record_review({folder!r},status='not_assessed',observed_angles=[]
 {manifest.get('additional_instructions','')}
 前回確認の指摘:
 {manifest.get('quality_previous_findings','')}
-{_review_tools(manifest,folder)}{contacts}{blender_skills.section(manifest,'review')}
-{'Basisと比べた読み取り専用の幾何診断（自動不合格や自動修復の指示ではない）:'+json.dumps(manifest.get('skill_diagnostics',{}),ensure_ascii=False) if manifest.get('blender_skills',{}).get('enabled') else ''}
+{_review_tools(manifest,folder)}{contacts}{blender_skills.expression_section(manifest,'review')}
+{'Basisと比べた読み取り専用の幾何診断（自動不合格や自動修復の指示ではない）:'+json.dumps(manifest['skill_diagnostics'],ensure_ascii=False) if manifest.get('skill_diagnostics') else ''}
 '''
 
 
