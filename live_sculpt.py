@@ -174,7 +174,8 @@ def prepare(context, p, acknowledged='', revision=None):
                 'geometry_mode':'Original scene and topology; independent FULL_COPY backup. Existing rig/modifiers/keys retained.'}
     from . import quality_review
     manifest['blender_skills']=blender_skills.snapshot(
-        getattr(p,'use_blender_skill',True) and not profile.get('modeling_symmetry'), expression=True)
+        getattr(p,'use_blender_skill',True) and not profile.get('modeling_symmetry'),
+        expression=True, pose=None if profile.get('shape_revision') else pose)
     manifest['quality_sources']=quality_review.freeze(p,profile,folder) if not profile.get('modeling_symmetry') else {}
     core.write_json(folder/'blender-skills.json',manifest['blender_skills'])
     # Write recovery information before adding any keys.

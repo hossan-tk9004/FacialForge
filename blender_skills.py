@@ -36,8 +36,23 @@ EXPRESSION_STAGES = {
     ),
 }
 
+JAW_OPEN_STAGES = {
+    'modelling': (
+        '左右の真横と斜めで、顎先から下顎角へ続く縁の厚みと、顎下から首に移る面を先に整える。'
+        '元の顎の角と個性を保ち、途中に棚状の段差や二重の輪郭を作らない。'
+        '利用できる幾何確認では、途中の強度で輪郭が折り返したり、首が引きずられたりしないかも点検する。'
+        '途中強度の目視撮影は造形の完了条件に含めない。'
+    ),
+    'review': (
+        '左右90度と左右45度で、顎先から下顎角までの輪郭と顎下から首への移行を優先して点検する。'
+        '棚状の段差が見えたら、輪郭と局所断面で折れや厚みの急変があるか確認する。'
+        '形状に欠陥が確認できた箇所のみ局所修正し、元の下顎角、開口量、口角、後方の首を保つ。'
+        '法線比較がある場合は陰影の判断に使い、通常表示で目立つ段差は既定の判定基準に従う。'
+    ),
+}
 
-def snapshot(enabled, *, expression=False):
+
+def snapshot(enabled, *, expression=False, pose=None):
     if not enabled:return dict(enabled=False)
     names = NAMES if not expression else ('blender-core', 'blender-sculpting', 'blender-asset-qa', 'blender-facial-shapekeys')
     docs={};hashes={}
@@ -58,6 +73,9 @@ def snapshot(enabled, *, expression=False):
     bundle = dict(enabled=True, commit=COMMIT, repository='https://github.com/EL4CTEO/blender-skills', hashes=hashes)
     if expression:
         bundle.update(expression_version=1, stages=EXPRESSION_STAGES.copy())
+        if pose == 'jawOpen':
+            bundle['stages'].update({stage: text + '\n' + JAW_OPEN_STAGES[stage]
+                                     for stage, text in EXPRESSION_STAGES.items()})
     else:
         bundle['stages'] = {stage:POLICY+'\n'+ '\n'.join('### '+name+'\n'+docs[name] for name in names)
                             for stage,names in STAGES.items()}

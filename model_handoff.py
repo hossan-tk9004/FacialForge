@@ -202,7 +202,8 @@ def export_modeling_prompt(context, p, pose, profile, target):
         (folder/'prompt.md').write_text(text,encoding='utf-8')
     from . import blender_skills
     payload['blender_skills']=blender_skills.snapshot(
-        getattr(p,'use_blender_skill',True) and not profile.get('modeling_symmetry'), expression=True)
+        getattr(p,'use_blender_skill',True) and not profile.get('modeling_symmetry'),
+        expression=True, pose=None if profile.get('shape_revision') else pose)
     core.write_json(folder/'handoff.json',payload)
     with (folder/'prompt.md').open('a',encoding='utf-8') as stream:stream.write(blender_skills.expression_section(payload,'modelling'))
     p.handoff_prompt = str(folder/'prompt.md')
