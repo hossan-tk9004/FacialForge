@@ -135,6 +135,7 @@ def images(context,folder,manifest,route):
         averaged = tile_images.pack(averaged_paths, assets/'averaged-normals.png', size=600)
         manifest['attachment_views']['averaged-normals'] = dict(
             image=str(Path(averaged).resolve()), image_sha256=weights_core.sha(averaged), enabled=True)
+        manifest['review_visible_steps'] = True
     capture_record=dict(angles={a:dict(image=image,sha256=weights_core.sha(image)) for a,image in paths.items()},geometry_hashes=native_sculpt.geometry(manifest,context.scene)[1],route=route)
     core.write_json(path/'quality-captures.json',capture_record)
     manifest['quality_capture_hashes']=capture_record['geometry_hashes']
@@ -160,6 +161,7 @@ def prepare(context,p,parent_folder):
     manifest.update(quality_review=True,quality_round=round_,production_job=str(root.resolve()),quality_parent=str(parent.resolve()),quality_read_only=round_==MAX_ROUNDS,
                     title=original['reference_profile']['pose_id']+' / 造形後の独立確認',requested_model=model,requested_effort=effort,quality_folder=str(path.resolve()))
     manifest.pop('attachment_views',None)
+    manifest.pop('review_visible_steps',None)
     manifest.pop('skill_diagnostics',None)
     manifest['initial_key_hashes']=native_sculpt.geometry(manifest,context.scene)[1]
     manifest['quality_guard']=protected_state(context,manifest)
@@ -179,6 +181,8 @@ def prepare(context,p,parent_folder):
         try:
             receipt=json.loads((parent/'quality-review.json').read_text(encoding='utf-8'))
             manifest['quality_previous_findings']=receipt.get('notes','')
+            if receipt.get('visible_steps'):
+                manifest['quality_previous_findings'] += '\n前回の通常表示で目立った段差を再確認する。\n' + '\n'.join(receipt['visible_steps'])
             if original.get('execution_route')=='codex_blender_mcp':
                 manifest['previous_changes']=receipt.get('changes',{})
         except (OSError,ValueError):pass
@@ -234,6 +238,7 @@ def prompt(manifest):
         contacts = 'メッシュ内の新規交差候補（50%/100%、betweenは別部品間、groupsは部品ペア別ピーク。個別修正はaddedの増分を重点確認）。接触を含むので件数だけで修正・不合格にしない。5方向で実際の貫通を確認する。' + json.dumps(manifest['quality_contacts'],ensure_ascii=False) + '\n'
     repair_criteria = ('修正対象は局所的な凹凸・折れ・急な引きつれ、不自然な厚みや潰れ、'
                        '歯・唇・眼球・補助メッシュの意図しない貫通、無関係な部位の変形に限定する。')
+    visible_steps_argument = ''
     if 'averaged-normals' in (manifest.get('attachment_views') or {}):
         confirmed_defects = ('明確な貫通、断面や輪郭で確認できる折れ・潰れ、保持領域の変形は'
                              + ('未解決なら記録する。' if manifest.get('quality_read_only') else '局所修正する。'))
@@ -242,11 +247,16 @@ def prompt(manifest):
             '並びは画像1と同じ。通常表示に復元済み。陰影の確認に使い、完成形は画像1で判定する。\n'
             + confirmed_defects +
             '陰影だけが気になる箇所は画像1と4の同じ方向で比較する。'
-            '平均化で陰影が消え、貫通や明確な形状破綻が見当たらなければ、軽微な陰影として記録し、座標は変更しない。'
-            '通常表示で目立つ陰影や判断不能な箇所は、平均化で見えなくなってもその程度と判断根拠を記録する。'
+            '通常表示でも軽微な陰影は記録に留める。'
+            '通常表示で目立つ段差・帯状の凹凸は、平均化で薄れても未解決なら要確認（needs_review）にする。'
+            '形状破綻の根拠に乏しい場合は座標を変更せず、部位と見える方向を報告する。'
             '陰影が残ることだけで形状破綻と判定しない。\n'
             '再確認では前回の修正と新たな破綻を確認する。軽微な陰影のための再修正は行わない。'
         )
+        if manifest.get('review_visible_steps'):
+            repair_criteria += ('\n通常表示に残る目立つ段差は、平均化の結果にかかわらずvisible_stepsへ'
+                                '「部位・方向・程度」を文字列で記録する。該当なしは空リスト。')
+            visible_steps_argument = ',visible_steps=[]'
     return f'''Facial Forge — 独立した造形後確認担当。別担当が作成した表情 {pose} を点検する。
 造形担当の会話は引き継がない。作業シーン: {manifest['source_scene']}。編集できるのは {manifest['deformation_targets']} の既存キー {manifest['shape_key']} の座標だけ。
 画像1 completed-five: 造形後の5方向。画像2 neutral-five: キャラクター自身のNeutral。どちらも上段左からfront / left_45 / right_45、下段左からleft_90 / right_90 / 空欄。
@@ -264,7 +274,7 @@ Loopcutでは標準run_python、CODEXでは専用の検証済みBlenderMCPツー
 修正した場合はToolが5方向を再撮影して再確認担当へ渡す。古い画像だけで修正後の見た目を合格にしない。最大{MAX_ROUNDS}回で未解決はneeds_reviewとして止める。
 最後に次の関数で確認結果を必ず記録する。5方向を実際に確認し問題が解消した場合だけstatus='passed'へ変更する。未確認はnot_assessed、判断不能や未解決はneeds_review。
 from FacialForge import quality_review
-quality_review.record_review({folder!r},status='not_assessed',observed_angles=[],notes='観察結果・維持した表情・修正箇所・未解決箇所を簡潔に記入')
+quality_review.record_review({folder!r},status='not_assessed',observed_angles=[],notes='観察結果・維持した表情・修正箇所・未解決箇所を簡潔に記入'{visible_steps_argument})
 ユーザーによる本ジョブは自動承認済み。逐次承認は求めない。
 表情の意図・ユーザーの指示（左右反転の場合はsource_pose側の指示を左右反転して解釈し、Neutral維持領域も取り違えない）:
 {json.dumps(manifest['quality_sources'].get('intent',{}),ensure_ascii=False)}
@@ -277,17 +287,25 @@ quality_review.record_review({folder!r},status='not_assessed',observed_angles=[]
 '''
 
 
-def record_review(folder,status,observed_angles,notes):
+def record_review(folder,status,observed_angles,notes, *, visible_steps=None):
     path=Path(folder);manifest=json.loads((path/'sculpt.json').read_text(encoding='utf-8'))
     if not manifest.get('quality_review') or bpy.context.scene.name!=manifest['source_scene']:raise ValueError('独立確認の対象が違います')
     if status not in ('passed','needs_review','not_assessed') or not isinstance(notes,str) or not notes.strip():raise ValueError('確認結果と根拠を記入してください')
     if not isinstance(observed_angles,list) or any(a not in weights_core.ANGLES for a in observed_angles):raise ValueError('確認したアングルが不正です')
+    if manifest.get('review_visible_steps') and status != 'not_assessed' and visible_steps is None:
+        raise ValueError('通常表示で目立つ段差をvisible_stepsに記録してください。該当なしは空リストです')
+    if visible_steps is not None and (not isinstance(visible_steps, list) or
+                                     any(not isinstance(step, str) or not step.strip() for step in visible_steps)):
+        raise ValueError('visible_stepsは部位と方向を記した文字列のリストです')
     hashes=native_sculpt.geometry(manifest,bpy.context.scene)[1]
     changed=hashes!=manifest['quality_capture_hashes']
     if status=='passed' and set(observed_angles)!=set(weights_core.ANGLES):status='not_assessed'
+    if status=='passed' and visible_steps:status='needs_review'
     if changed and manifest.get('quality_read_only'):status='needs_review'
     elif changed:status='recapture_required'
     report=dict(status=status,observed_angles=observed_angles,notes=notes,geometry_hashes=hashes,changed=changed)
+    if visible_steps is not None:
+        report['visible_steps'] = visible_steps
     job=codex_sculpt._job
     if changed and job and path.resolve()==job['folder'].resolve() and job.get('review_changes'):
         report['changes']=job['review_changes']
