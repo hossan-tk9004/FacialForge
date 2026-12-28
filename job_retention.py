@@ -404,7 +404,7 @@ def discard_keys(option):
             return scene, [], records
         prefix = key.path_from_id()
         if any(getattr(owner, field) == prefix or getattr(owner, field).startswith(prefix + '.')
-               for owner, field in shape_revisions.animated_paths(keys)):
+               for owner, field in shape_revisions.animated_paths(keys, excluding_finish_for=obj)):
             return scene, [], records
         keys_to_remove.append((obj, key))
     return scene, keys_to_remove, [item for item in records if item is not row]

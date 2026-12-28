@@ -1469,6 +1469,7 @@ end try'''
             self.store.save()
 
     def discard_interrupted_job(self, option, folder, pending):
+        from . import normal_finish
         if option['operation'] == 'sculpt':
             scene, keys, rows = job_retention.discard_keys(option)
         else:
@@ -1480,6 +1481,7 @@ end try'''
         belongs = lambda value: bool(value) and Path(value).is_relative_to(folder)
         if scene:
             for obj, key in keys:
+                normal_finish.remove(obj, key)
                 obj.shape_key_remove(key)
             shape_revisions.save(scene, rows)
             if belongs(scene.get('facial_forge_last_job')):

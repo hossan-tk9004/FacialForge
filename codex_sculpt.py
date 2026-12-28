@@ -460,7 +460,7 @@ def poll(context,p):
                     codex_completed=worker.report['status']=='completed',target_verified=worker.report.get('target_verified',False),
                     mcp_used=used_mcp)
         with context.temp_override(scene=scene,view_layer=scene.view_layers[0]):
-            cleanup=native_sculpt.finish_cleanup(context,manifest,folder,all(checks.values()))
+            cleanup,finish=native_sculpt.finish_candidate(context,manifest,folder,all(checks.values()))
         rows,hashes=native_sculpt.geometry(manifest,scene)
         checks['any_target_deformed']=any(row['moved_vertices']>0 for row in rows.values())
         if manifest.get('quality_review'):
@@ -470,7 +470,7 @@ def poll(context,p):
         status='shape_keys_ready_for_manual_review' if all(checks.values()) else 'needs_review'
         bpy.ops.wm.save_as_mainfile(filepath=str(folder/('candidate.blend' if all(checks.values()) else 'paused.blend')),copy=True,check_existing=False)
         core.write_json(folder/'result.json',dict(status=status,checks=checks,geometry=rows,shape_key=manifest['shape_key'],
-            route='codex_blender_mcp',error=worker.report.get('error'),spike_cleanup=cleanup,model=worker.model,effort=worker.effort,**metrics,
+            route='codex_blender_mcp',error=worker.report.get('error'),spike_cleanup=cleanup,normal_finish=finish,model=worker.model,effort=worker.effort,**metrics,
             quota_exhausted=auto_recovery.quota_error(worker.report.get('error_details') or worker.report.get('error')),source_file_overwritten=False))
         core.write_json(folder/'run-state.json',dict(phase='completed' if all(checks.values()) else 'interrupted',
             execution_route='codex_blender_mcp',geometry_hashes=hashes,model=worker.model,effort=worker.effort))

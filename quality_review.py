@@ -320,11 +320,14 @@ def passed(folder,manifest):
 
 
 def protected_state(context,manifest):
-    from . import joint_skinning
+    from . import joint_skinning, normal_finish
     state=joint_skinning.snapshot(context.scene)
     for name in manifest['deformation_targets']:
         # Only coordinates of this key may change. Other key settings and every other key are protected.
         state['meshes'][name]['shapes'][manifest['shape_key']].pop('hash',None)
+        mesh_state = state['meshes'][name]
+        mesh_state['modifiers'] = normal_finish.ignore_modifier(
+            context.scene.objects[name], (manifest['shape_key'],), mesh_state['modifiers'])
     state['materials']={o.name:[slot.material.name if slot.material else None for slot in o.material_slots] for o in context.scene.objects if o.type=='MESH'}
     state['candidate_settings']={}
     for name in manifest['deformation_targets']:
