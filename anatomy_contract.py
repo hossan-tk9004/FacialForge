@@ -58,7 +58,53 @@ def prompt_section(manual_review=False):
     return text
 
 
-def contract(manual_review=False):
-    return {'schema_version': 1, 'sources': SOURCES, 'instructions': prompt_section(manual_review=manual_review),
+EXPRESSION_GUIDANCE = {
+    'jawOpen': (
+        '左右の顎関節付近を目安に、開口量に応じた回転と並進で下顎を動かす。'
+        '顎先・左右の下顎体と下顎角・下歯は、一体の骨格に支えられた動きとして揃える。'
+        '同一メッシュでも上下の歯を区別し、上歯と頭部を保ち、顔全体を縦に伸ばさない。'
+        '下唇と口角は厚みを保って追従させ、頬と顎下は別の軟部組織として滑らかにつなぐ。'
+        '顎下から首へ変位を徐々に減らし、首に向かって急に止まる境界や、顎先だけが垂れる形を避ける。'
+    ),
+    'jawOpen_mouthClose': (
+        '差分からmouthCloseを作るため、同じキャラクターのjawOpenがあればその下顎と下歯の動きを維持する。'
+        '口を閉じる動きは主に唇で作り、唇の厚みと口角の連続性を保つ。'
+    ),
+    'mouthPucker': (
+        '上下唇を中央へ寄せて前方へ突出させ、口角を内側へ。唇の厚みと丸みを保ち、中央の尖り・潰れを避ける。'
+        '開口量は参照と指示に従い、下顎の移動は必要最小限にする。'
+    ),
+    'mouthFunnel': (
+        '上下唇を前方へ突出させながら、丸みのある開口を作る。上下の開口縁と唇の厚み、内外の連続性を保ち、'
+        '口角から頬への急な折れを避ける。開口量は参照と指示に従う。'
+    ),
+}
+
+
+def expression_prompt(pose, *, image_free=False):
+    common = (
+        '## 表情の造形方針\n'
+        '関節の動きと軟部組織の追従を区別する。'
+        '表情と無関係な領域はNeutralを保つ。歯・唇や補助メッシュの意図しない貫通を避ける。\n'
+    )
+    if image_free:
+        return common + '指定された修正モードと個別修正指示を優先し、編集は指定された範囲に限る。\n'
+    guidance = EXPRESSION_GUIDANCE.get(pose)
+    precedence = '以下は既定の造形方針。承認済みの参照設定・表情メモ・ユーザーの追加指示を優先する。\n'
+    return common + (precedence + guidance + '\n' if guidance else '')
+
+
+def job_prompt(manifest):
+    saved = (manifest.get('anatomy') or {}).get('instructions')
+    if saved:
+        return saved
+    profile = manifest['reference_profile']
+    return expression_prompt(profile['pose_id'], image_free=bool(profile.get('shape_revision')))
+
+
+def contract(manual_review=False, *, pose=None, image_free=False):
+    instructions = (prompt_section(manual_review=manual_review) if pose is None
+                    else expression_prompt(pose, image_free=image_free))
+    return {'schema_version': 1, 'sources': SOURCES, 'instructions': instructions,
             'assessment_states': ['pass', 'needs_review', 'not_assessed'],
             'automatic_anatomy_certification': False}

@@ -6,7 +6,7 @@ from pathlib import Path
 import struct
 
 import bpy
-from . import anatomy_contract, capture, core, model_handoff, native_loopcut, sculpt_ui, weights_core, shape_revisions, model_symmetry, blender_skills
+from . import anatomy_contract, capture, core, model_handoff, native_loopcut, sculpt_ui, weights_core, shape_revisions, model_symmetry, blender_skills, normal_finish
 from .job_retention import BACKUP_OWNER
 
 REVIEW_ITEMS = ('jaw_motion', 'teeth_follow', 'lip_thickness', 'cheek_continuity',
@@ -20,6 +20,7 @@ def source_guard(context, ignored=None):
         obj = context.scene.objects[row['name']]
         skip = set(ignored.get(obj.name, []))
         row.pop('data', None)  # A linked mesh may legitimately be made single-user.
+        row['modifiers'] = normal_finish.ignore_modifier(obj, skip, row['modifiers'])
         row['shape_keys'] = {k:v for k,v in row['shape_keys'].items() if k not in skip}
         if row['reference_key'] in skip:
             row['reference_key'] = None
@@ -168,11 +169,14 @@ def prepare(context, p, acknowledged='', revision=None):
                 'mapping':mapping, 'deformation_targets':deform, 'shape_key':key_name,
                 'revision':revision, 'ignored_new_keys':ignored, 'reference_profile':profile, 'framing':reference_capture['framing'],
                 'warnings_acknowledged':warnings, 'additional_instructions':model_handoff.additional_instructions(p),
-                'anatomy':anatomy_contract.contract(manual_review=True), 'mcp_used':False,
+                'anatomy':anatomy_contract.contract(pose=pose, image_free=bool(profile.get('shape_revision'))),
+                'mcp_used':False,
                 'render_comparisons':False, 'execution_auto_approval':True,
                 'geometry_mode':'Original scene and topology; independent FULL_COPY backup. Existing rig/modifiers/keys retained.'}
     from . import quality_review
-    manifest['blender_skills']=blender_skills.snapshot(getattr(p,'use_blender_skill',True) and not profile.get('modeling_symmetry'))
+    manifest['blender_skills']=blender_skills.snapshot(
+        getattr(p,'use_blender_skill',True) and not profile.get('modeling_symmetry'),
+        expression=True, pose=None if profile.get('shape_revision') else pose)
     manifest['quality_sources']=quality_review.freeze(p,profile,folder) if not profile.get('modeling_symmetry') else {}
     core.write_json(folder/'blender-skills.json',manifest['blender_skills'])
     # Write recovery information before adding any keys.
@@ -182,7 +186,9 @@ def prepare(context, p, acknowledged='', revision=None):
     for name in deform:
         obj = source.objects[name]
         if obj.data.users > 1:
+            previous_keys = obj.data.shape_keys
             obj.data = obj.data.copy()
+            normal_finish.rebind_copied_mesh(obj, previous_keys)
         ignored[name] = [key_name]
         if obj.data.shape_keys is None:
             obj.shape_key_add(name='Basis', from_mix=False)
@@ -249,11 +255,11 @@ Loopcut標準capture_viewport(user)を呼び、そのカメラ枠だけを取り
 開始時の点検で記録した警告: {json.dumps(manifest['warnings_acknowledged'], ensure_ascii=False)}
 
 {weights_core.prompt_section(manifest['reference_profile'])}
-{anatomy_contract.prompt_section(manual_review=True)}
+{anatomy_contract.job_prompt(manifest)}
 {shape_revisions.prompt_section(manifest)}
 ## ユーザーの造形追加指示（原文）
 {manifest['additional_instructions']}
-{blender_skills.section(manifest,'modelling')}
+{blender_skills.expression_section(manifest,'modelling')}
 '''
 
 
@@ -281,12 +287,12 @@ def finish_transfer(context,p,folder,manifest):
     backup=bpy.data.scenes[manifest['backup_scene']]
     with context.temp_override(scene=backup,view_layer=backup.view_layers[0]):backup_ok=same_guard(source_guard(context),manifest['backup_guard'])
     checks=dict(original_neutral_and_existing_keys_unchanged=preserved,backup_unchanged=backup_ok)
-    cleanup=finish_cleanup(context,manifest,folder,all(checks.values()))
+    cleanup,finish=finish_candidate(context,manifest,folder,all(checks.values()))
     rows,hashes=geometry(manifest,context.scene)
     checks['any_target_deformed']=any(row['moved_vertices']>0 for row in rows.values())
     summary=manifest['symmetry_transfer']['summary']
     checks.update(all_vertices_matched=summary['unmatched']==0,all_matches_confident=summary['low_confidence']==0)
-    core.write_json(folder/'result.json',dict(status='shape_keys_ready_for_manual_review' if all(checks.values()) else 'needs_review',checks=checks,geometry=rows,python_transfer=True,visual_review_pending=False,ai_used=False,summary=summary,spike_cleanup=cleanup))
+    core.write_json(folder/'result.json',dict(status='shape_keys_ready_for_manual_review' if all(checks.values()) else 'needs_review',checks=checks,geometry=rows,python_transfer=True,visual_review_pending=False,ai_used=False,summary=summary,spike_cleanup=cleanup,normal_finish=finish))
     core.write_json(folder/'run-state.json',dict(phase='completed' if all(checks.values()) else 'interrupted',geometry_hashes=hashes,model='gpt-6-astra',effort='high'))
     p.native_report=str(folder/'result.json');p.native_status='Python左右転写完了（非AI）。プレビューで確認して適応してください'
     return folder
@@ -388,6 +394,16 @@ def finish_cleanup(context,manifest,folder,allowed):
     return spike_cleanup.run(context,manifest,folder)
 
 
+def finish_candidate(context, manifest, folder, allowed):
+    """Complete geometry cleanup and the local shading finish before saving."""
+    cleanup = finish_cleanup(context, manifest, folder, allowed)
+    if cleanup.get('status') == 'skipped':
+        return cleanup, dict(status='skipped', reason=cleanup['reason'])
+    if manifest.get('quality_read_only'):
+        return cleanup, dict(status='skipped', reason='Read-only quality review')
+    return cleanup, normal_finish.run(context, manifest)
+
+
 def finish(context, p, job):
     manifest, session, folder = job['sculpt'], job['session'], job['folder']
     scene = bpy.data.scenes[manifest['source_scene']]
@@ -412,7 +428,7 @@ def finish(context, p, job):
                   any(s['model'] == job['model'] for s in evidence['thread_settings']) and
                   all(s['model'] == job['model'] and s['effort'] == job['effort'] and s['accepted'] for s in evidence['turn_settings'])}
     with context.temp_override(scene=scene,view_layer=scene.view_layers[0]):
-        cleanup=finish_cleanup(context,manifest,folder,all(checks.values()))
+        cleanup,finish=finish_candidate(context,manifest,folder,all(checks.values()))
     rows,hashes=geometry(manifest,scene)
     checks['any_target_deformed']=any(row['moved_vertices']>0 for row in rows.values())
     if manifest.get('quality_review'):
@@ -430,7 +446,7 @@ def finish(context, p, job):
             primary.select_set(True)
             primary.active_shape_key_index = primary.data.shape_keys.key_blocks.find(manifest['shape_key'])
     return {'status':'shape_keys_ready_for_manual_review' if all(checks.values()) else 'needs_review',
-            'checks':checks, 'geometry':rows, 'geometry_hashes':hashes, 'shape_key':manifest['shape_key'], 'spike_cleanup':cleanup,
+            'checks':checks, 'geometry':rows, 'geometry_hashes':hashes, 'shape_key':manifest['shape_key'], 'spike_cleanup':cleanup, 'normal_finish':finish,
             'scene':scene.name, 'backup_scene':manifest['backup_scene'], 'images':[],
             'render_comparisons':False, 'execution_auto_approval':True,
             'evidence':evidence, 'usage':session.get('usage'), 'session_id':session['id'],

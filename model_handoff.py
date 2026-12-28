@@ -156,7 +156,8 @@ def export_modeling_prompt(context, p, pose, profile, target):
                    pose_id=pose, requested_model=model, requested_effort=effort,
                    current_state=current, warnings=warnings, reference_profile=profile,
                    additional_instructions=additional_instructions(p),
-                   anatomy=anatomy_contract.contract(), ai_executed=False, mesh_edited=False)
+                   anatomy=anatomy_contract.contract(pose=pose, image_free=bool(profile.get('shape_revision'))),
+                   ai_executed=False, mesh_edited=False)
     core.write_json(folder/'handoff.json', payload)
     (folder/'additional_instructions.txt').write_text(payload['additional_instructions'], encoding='utf-8')
     route = ('Loopcut標準Astra経路。Loopcut標準run_python等で現在のシーンを操作する。外部BlenderMCPは使わない。'
@@ -187,7 +188,7 @@ def export_modeling_prompt(context, p, pose, profile, target):
 {json.dumps(warnings, ensure_ascii=False)}
 
 {weights_core.prompt_section(profile)}
-{anatomy_contract.prompt_section(manual_review=True)}
+{anatomy_contract.job_prompt(payload)}
 
 ## ユーザーの造形追加指示（原文）
 {payload['additional_instructions']}
@@ -200,9 +201,11 @@ def export_modeling_prompt(context, p, pose, profile, target):
         text+='\n設定JSON: '+str(folder/'handoff.json')+'\n対象ファイル: '+str(current['blend_file'])+'\n指定モデル: '+model+' / '+effort
         (folder/'prompt.md').write_text(text,encoding='utf-8')
     from . import blender_skills
-    payload['blender_skills']=blender_skills.snapshot(getattr(p,'use_blender_skill',True) and not profile.get('modeling_symmetry'))
+    payload['blender_skills']=blender_skills.snapshot(
+        getattr(p,'use_blender_skill',True) and not profile.get('modeling_symmetry'),
+        expression=True, pose=None if profile.get('shape_revision') else pose)
     core.write_json(folder/'handoff.json',payload)
-    with (folder/'prompt.md').open('a',encoding='utf-8') as stream:stream.write(blender_skills.section(payload,'modelling'))
+    with (folder/'prompt.md').open('a',encoding='utf-8') as stream:stream.write(blender_skills.expression_section(payload,'modelling'))
     p.handoff_prompt = str(folder/'prompt.md')
     return folder, payload
 
