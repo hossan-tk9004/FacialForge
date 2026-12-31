@@ -42,14 +42,24 @@
 
 - You can export a prompt before sending it or starting a sculpt.
 
-### Send follow-up instructions in Loopcut
+<a id="prompt"></a>
+### Ask Codex or send sculpting instructions
 
-1. Start sculpting through **Loopcut標準Astra経路**.
-2. Enter a follow-up instruction or answer in **個別プロンプト / Codexへの応答** at the bottom of the window.
-3. Click **造形実行中の追加指示を送信** and check **実行ログ / Loopcut会話** for the sent message.
+- **送信（個別相談）** opens a read-only Codex conversation even when idle. Replies appear in the log. The conversation cannot edit images or start Dot jobs.
+- **相談モデル** and **ウエイト** next to **TXT保存** set the consultation model and reasoning effort per character. They leave sculpt settings unchanged.
+- **送信（現在造形中の追加指示）** sends instructions to the active sculpt. It is available only while a Loopcut sculpt started by FacialForge accepts instructions.
 
-- Follow-up instructions are available during a Loopcut job started from FacialForge.
-- To refine a BlenderMCP result, use the [revision prompt](UserGuide.md#sculpt-and-review-expressions).
+<a id="dot"></a>
+### Generate images with Dot
+
+1. On Windows x64, install the WebView2 Runtime and allow Dot to access this PC. Dot reads local references and prompts, saves images and runs the local image processing and notification script.
+2. Select **dot経由** under **画像生成** and try one expression first. Model and effort show **-**. Missing images only, five-view tiles and symmetry are supported.
+3. Sign in through the dedicated window and open the intended Dot. FacialForge remembers this destination. Click **Dot画面を表示** in the log if the window is hidden.
+4. Results appear in the review panel as they arrive. Select earlier versions from each view’s history. The dot-jobs folder retains copies of references and requests.
+
+Use **画像生成の停止** in the expression panel to stop only that expression, or in the batch panel to stop all remaining work. Other expressions continue even if you stop one before submission. Dot checks for cancellation between generation and publishing steps. Active work may continue.
+
+If the log confirms the request was never sent, click **Dotへの依頼を再開**. If delivery is uncertain, check the Dot conversation first to avoid duplicates.
 
 ## Choose AI models
 

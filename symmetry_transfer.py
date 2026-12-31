@@ -251,7 +251,7 @@ def review_passed(folder):
 
 def prepare_external(context,info,expected_scene,source_key=None,expected_root=None,expected_blend=None):
     """Prompt-export route: same deterministic engine, one backup and one candidate."""
-    from . import native_sculpt
+    from . import native_sculpt, normal_finish
     if context.scene.name!=expected_scene:raise ValueError('左右転写の対象シーンが違います')
     if info.get('resolve_after_source_completed'):
         if not source_key or '今回完成' in source_key:raise ValueError('今回完成した実際の反転元キーを指定してください')
@@ -278,7 +278,10 @@ def prepare_external(context,info,expected_scene,source_key=None,expected_root=N
     for name in info['objects']:
         obj=context.scene.objects[name]
         if obj.mode!='OBJECT' or not obj.is_editable or not obj.data.is_editable:raise ValueError('編集可能なオブジェクトモードの対象が必要です: '+name)
-        if obj.data.users>1:obj.data=obj.data.copy()
+        if obj.data.users>1:
+            previous_keys = obj.data.shape_keys
+            obj.data = obj.data.copy()
+            normal_finish.rebind_copied_mesh(obj, previous_keys)
         obj.shape_key_add(name=key_name,from_mix=False).value=0
     manifest=dict(operation=job_retention.EXTERNAL_SYMMETRY,source_scene=context.scene.name,reference_profile=model_symmetry.profile(info),shape_key=key_name,
                   framing=framing,source_state=dict(deformation_primary=p.deform_primary),deformation_targets=info['objects'],backup_scene=backup.name,
@@ -301,10 +304,10 @@ def finish_external(folder):
     preserved=native_sculpt.same_guard(native_sculpt.source_guard(bpy.context,manifest['ignored_new_keys']),manifest['source_guard'])
     backup=bpy.data.scenes[manifest['backup_scene']]
     with bpy.context.temp_override(scene=backup,view_layer=backup.view_layers[0]):backup_ok=native_sculpt.same_guard(native_sculpt.source_guard(bpy.context),manifest['backup_guard'])
-    cleanup=native_sculpt.finish_cleanup(bpy.context,manifest,path,preserved and backup_ok)
+    cleanup,finish=native_sculpt.finish_candidate(bpy.context,manifest,path,preserved and backup_ok)
     rows,hashes=native_sculpt.geometry(manifest,bpy.context.scene);summary=manifest['symmetry_transfer']['summary']
     ready=preserved and backup_ok and not summary['unmatched'] and not summary['low_confidence']
     shape_revisions.complete(bpy.context.scene,path,ready)
-    result=dict(status='shape_keys_ready_for_manual_review' if ready else 'needs_review',checks=dict(source_preserved=preserved,backup_preserved=backup_ok),summary=summary,ai_used=False,spike_cleanup=cleanup,geometry=rows,geometry_hashes=hashes)
+    result=dict(status='shape_keys_ready_for_manual_review' if ready else 'needs_review',checks=dict(source_preserved=preserved,backup_preserved=backup_ok),summary=summary,ai_used=False,spike_cleanup=cleanup,normal_finish=finish,geometry=rows,geometry_hashes=hashes)
     write_external_result(path, result, ready, hashes)
     return result

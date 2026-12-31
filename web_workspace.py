@@ -20,7 +20,8 @@ import bpy
 from . import core, capture, front_preview, model_handoff, weights_core, weights_ui, native_loopcut, native_sculpt
 from . import symmetry_core, usage_status, anatomy_contract, web_state
 from . import tile_images, codex_sculpt, shape_revisions, auto_recovery, history_transport, model_symmetry, project_memory, desktop_integration, joint_skinning, quality_review, pose_preview
-from . import character_copy, job_retention, ue_capture
+from . import character_copy, job_retention, ue_capture, dot_images
+from . import consultation
 
 _runtime = None
 
@@ -63,6 +64,8 @@ class Runtime:
         self.preview_selection = None
         self.character_scene = self.scene_identity(context)
         self.character_scope = uuid4().hex
+        self.consultations = {}
+        self.prompt_receipts = {}
         p = context.window_manager.loopcut_image_probe
         self.catalog_source = 'loopcut' if loopcut_available() else 'codex'
         self.codex_path = core.locate_codex()
@@ -191,7 +194,7 @@ class Runtime:
         return self.store.data['config']
 
     def busy(self):
-        return bool(self.ue_job or self.native_job or self.rig_job or self.history_clear_job or self.thread or self.pending or native_loopcut.active() or codex_sculpt.active() or addon().settings().running or (self.store.data.get('sculptBatch') or {}).get('status') in ('running','stopping'))
+        return bool(self.ue_job or self.native_job or self.rig_job or self.history_clear_job or self.thread or self.pending or self.active_dot_run() or native_loopcut.active() or codex_sculpt.active() or addon().settings().running or (self.store.data.get('sculptBatch') or {}).get('status') in ('running','stopping'))
 
     def idle(self):
         native_busy=False
@@ -704,8 +707,9 @@ end try'''
                    'capturePrimary','deformPrimary','captureForward','modelMode','manualModel','manualEffort',
                    'imageModelMode','imageManualModel','imageManualEffort','executionMode']
         for key in ('modelMode', 'imageModelMode'):
-            if key in patch and patch[key] not in ('AUTO', 'MANUAL'):
-                raise ValueError('モデル選択は自動か手動を指定してください')
+            modes = ('AUTO', 'MANUAL', 'DOT') if key == 'imageModelMode' else ('AUTO', 'MANUAL')
+            if key in patch and patch[key] not in modes:
+                raise ValueError('この設定では指定されたモードを選択できません')
         for key in ('manualEffort', 'imageManualEffort'):
             if key in patch and patch[key] not in core.MODEL_EFFORTS:
                 raise ValueError('未対応の推論強度です')
@@ -813,9 +817,9 @@ end try'''
         self.usage_due = False
 
     def start_model_catalog(self):
-        route = self.catalog_source
-        self.catalog_status[route] = 'loading'
-        threading.Thread(target=self.fetch_model_catalog, args=(route,self.codex_path), daemon=True).start()
+        for route in dict.fromkeys((self.catalog_source, 'codex')):
+            self.catalog_status[route] = 'loading'
+            threading.Thread(target=self.fetch_model_catalog, args=(route,self.codex_path), daemon=True).start()
 
     def collect_model_catalog(self):
         while not self.catalog_updates.empty():
@@ -848,6 +852,7 @@ end try'''
 
     def generation(self, command):
         self.idle()
+        dot_route = self.config['imageModelMode'] == 'DOT'
         manifest=self.dataset_manifest()
         if manifest is None or self.dataset_warning():
             raise ValueError('参照セットの manifest.json を指定してください')
@@ -871,7 +876,7 @@ end try'''
             common=dict(pose=pose,neutral_dir=str(Path(self.config['neutralPath']).resolve()),
                 capture_report=self.capture_binding(self.config['neutralPath']),
                 mirror_missing_only=command['action']=='generate',
-                model=core.choose_model(self.config['imageModelMode'],'REFERENCE_IMAGE',
+                model=None if dot_route else core.choose_model(self.config['imageModelMode'],'REFERENCE_IMAGE',
                                         self.config['imageManualModel'],self.config['imageManualEffort']))
             if self.config.get('tileGeneration',True) and len(angles)>1:
                 sources={a:core.reference_request(dataset,self.config['neutralPath'],pose,a,
@@ -889,11 +894,13 @@ end try'''
                     else:
                         refs,prompt=core.reference_request(dataset,self.config['neutralPath'],pose,angle,self.config['generationNote'])
                     candidates.append(dict(common,kind='single',angle=angle,angles=[angle],references=refs,prompt=prompt,regeneration=regeneration))
-        if candidates and not Path(self.codex_path).is_file():
+        if candidates and not dot_route and not Path(self.codex_path or '').is_file():
             raise ValueError('Codexを自動検出できません。インストール後に再検出してください')
+        if candidates and dot_route:
+            self.dot_sender()
         mirrored = 0
-        if command['action']=='generate' and command.get('all_batches') is True and self.config['symmetry']:
-            for left in self.store.data['poses']:
+        if command['action']=='generate' and self.config['symmetry'] and (dot_route or command.get('all_batches') is True):
+            for left in poses if dot_route else self.store.data['poses']:
                 if not left.endswith('Left') or left[:-4]+'Right' not in self.store.data['poses']:
                     continue
                 try:
@@ -901,10 +908,23 @@ end try'''
                     mirrored += self.store.data['mirrorResult']['created']
                 except (ValueError,OSError) as exc:
                     self.store.log(left+' の右側補完は未完了: '+str(exc))
-        self.pending.extend(candidates)
-        self.store.data['generationProgress'] = dict(total=sum(len(c['angles']) for c in candidates),requests=len(candidates),requests_completed=0,completed=0,failed=0,cancelled=0,
+        run = uuid4().hex
+        if dot_route and candidates:
+            folder = dot_images.export(self, candidates, run)
+        else:
+            self.pending.extend(candidates)
+        progress = self.store.data['generationProgress'] = dict(run=run,total=sum(len(c['angles']) for c in candidates),requests=len(candidates),requests_completed=0,completed=0,failed=0,cancelled=0,
             status='queued' if candidates else 'completed',current=None,stage='',
             batches=batches,mirrored_completed=mirrored,operation=command['action'],started_at=core.datetime.now(core.timezone.utc).isoformat())
+        if dot_route and candidates:
+            saved_items = [{key:value for key,value in item.items() if key not in
+                            ('sources','references','model','note','feedback','angle_feedback')}
+                           for item in candidates]
+            progress.update(dot_run=run,dot_items=saved_items,stage='dot_waiting',status='running',
+                            dot_updated_at=time.time())
+            self.store.dirty = True
+            self.store.save()
+            self.start_dot_dispatch(folder, progress)
         self.store.dirty=True
         if batches is not None:
             self.store.log('対象バッチ: '+','.join(map(str,batches))+' / '+('不足画像だけ生成' if command['action']=='generate' else 'すべて生成（旧版保持）'))
@@ -937,35 +957,348 @@ end try'''
             except OSError as exc:
                 self.store.log('タイル準備ファイルの整理に失敗: '+str(exc))
 
-    def collect_images(self,job,report,folder):
-        if job['kind']=='tile':
+    def collect_images(self,job,report,folder,images=None):
+        if images is not None:
+            if any(tile_images.png_dimensions(images[angle]) != (512,512) for angle in job['angles']):
+                raise ValueError('Dot画像の寸法が不正です')
+        elif job['kind']=='tile':
             images=tile_images.split(report['image_path'],folder/'split')
         else:
             normalized=folder/'normalized.png'
             images={job['angle']:tile_images.normalize(report['image_path'],normalized)}
         prepared=[]
+        views=self.store.data.get('reviews',{}).get(job['pose'],{}).get('views',{})
         for angle in job['angles']:
             target=self.store.root/'web-generation'/job['pose']/angle/folder.name
-            target.mkdir(parents=True)
-            image=target/(angle+'.png');image.write_bytes(Path(images[angle]).read_bytes())
+            target.mkdir(parents=True, exist_ok=True)
+            image=target/(angle+'.png')
             path=target/'report.json'
+            content=Path(images[angle]).read_bytes()
+            digest=hashlib.sha256(content).hexdigest()
+            versions=views.get(angle,{}).get('versions',[])
+            registered=next((v for v in versions if v['id']==str(path)),None)
+            if registered or path.exists():
+                saved=json.loads(path.read_text(encoding='utf-8'))
+                if (saved.get('source_image_sha256')!=report['image_sha256']
+                        or saved.get('image_sha256')!=digest or weights_core.sha(image)!=digest
+                        or (registered and registered['sha256']!=digest)):
+                    raise ValueError('保存済みの画像履歴と一致しません: '+angle)
+                if registered:
+                    continue
+            else:
+                # A crash may leave an empty folder or a partial, unregistered crop.
+                if image.exists() and not content.startswith(image.read_bytes()):
+                    raise ValueError('保存先に別の画像があります: '+angle)
+                temporary=image.with_suffix('.png.tmp')
+                temporary.write_bytes(content)
+                temporary.replace(image)
             context=dict(report.get('context') or {},angle=angle)
             child=dict(probe_version=core.VERSION,started_at_utc=report['started_at_utc'],context=context,
                 status='ready_to_review',operation='tile_split' if job['kind']=='tile' else 'resize',
                 image_saved=True,generation_event_seen=report.get('generation_event_seen',False),
                 generation_event_origin='source_generation_report',source_generation_report=str(folder/'report.json'),
-                source_image_sha256=report['image_sha256'],image_path=str(image),image_sha256=weights_core.sha(image),
+                source_image_sha256=report['image_sha256'],image_path=str(image),image_sha256=digest,
                 decoded_dimensions=[512,512],regeneration=report.get('regeneration'),prompt=report['prompt'])
-            core.write_json(path,child)
+            if not path.exists():
+                core.write_json(path,child)
             prepared.append((angle,dict(id=str(path),report=str(path),image=str(image),sha256=child['image_sha256'],
                 revision=(report.get('regeneration') or {}).get('revision',0),created=report['started_at_utc'],
                 mirrored=False,neutral_dir=job['neutral_dir'],capture_report=job['capture_report'],resolution=[512,512])))
         # Select only after every requested crop has been saved successfully.
+        if not prepared:
+            # The last add_version may have stopped while exporting the selection.
+            self.store.export_pose(job['pose'])
         for angle,version in prepared:
             self.store.add_version(job['pose'],angle,version)
 
+    def active_dot_run(self):
+        progress = self.store.data.get('generationProgress') or {}
+        return progress.get('dot_run') if progress.get('status') in ('running','stopping') else None
+
+    def image_stop_state(self):
+        progress = self.store.data.get('generationProgress') or {}
+        if self.active_dot_run():
+            poses = {item['pose'] for item in progress['dot_items'] if not item.get('result')}
+        else:
+            poses = {item['pose'] for item in self.pending}
+            if self.current and not self.current.get('stop_requested'):
+                poses.add(self.current['pose'])
+        return dict(run=progress.get('run'), poses=sorted(poses),
+                    batch=bool(poses) and progress.get('batches') is not None)
+
+    def stop_images(self, command):
+        state = self.image_stop_state()
+        scope = command['scope']
+        if not state['run'] or command.get('run') != state['run']:
+            return
+        if scope == 'batch':
+            poses = set(state['poses'])
+        elif scope == 'pose':
+            poses = {command.get('pose')} & set(state['poses'])
+        else:
+            raise ValueError('画像生成の停止範囲が不正です')
+        if not poses:
+            return
+        progress = self.store.data['generationProgress']
+        if self.active_dot_run():
+            folder = dot_images.run_folder(self.store.root, progress['dot_run'])
+            path = folder/'cancel.request.json'
+            previous = dot_images.read(path) if path.exists() else dict(all=False, poses=[])
+            dot_images.write(path, dict(run=progress['dot_run'], all=previous['all'] or poses==set(state['poses']),
+                                        poses=sorted(poses | set(previous['poses']))))
+            for item in progress['dot_items']:
+                if not item.get('result') and item['pose'] in poses:
+                    item['result'] = 'cancelled'
+                    progress['cancelled'] += len(item['angles'])
+            if not any(not item.get('result') for item in progress['dot_items']):
+                if progress.get('dot_dispatch_stage') == 'not_sent' and not (folder/'webview-attempt.json').exists():
+                    progress.update(status='stopped',stage='dot_stopping',current=None)
+                else:
+                    progress.update(status='stopping',stage='dot_stopping',stop_at=time.time())
+        else:
+            keep = [item for item in self.pending if item['pose'] not in poses]
+            progress['cancelled'] += sum(len(item['angles']) for item in self.pending if item['pose'] in poses)
+            self.pending[:] = keep
+            if self.thread and self.current['pose'] in poses and not self.current.get('stop_requested'):
+                self.current['stop_requested'] = True
+                self.probe.stop()
+                if not keep:
+                    progress['status'] = 'stopping'
+            elif not self.thread and not keep:
+                progress['status'] = 'stopped'
+        self.store.dirty = True
+
+    @staticmethod
+    def dot_sender():
+        if sys.platform != 'win32':
+            raise ValueError('dot経由はWindows x64に対応しています。')
+        executable = Path(__file__).with_name('dot_webview') / 'DotSender.exe'
+        if not executable.is_file():
+            raise ValueError('Dot送信用WebView2ヘルパーが見つかりません。')
+        return executable
+
+    def start_dot_dispatch(self, folder, progress):
+        dot_images.write(folder/'receiver.json', dict(url=self.url+'api/command'))
+        dot_images.write(folder/'webview-result.json', dict(run=folder.name, stage='connecting'))
+        self._dot_receiver = (folder.name, self.url)
+        profile = Path(os.environ.get('LOCALAPPDATA') or Path.home()) / 'FacialForge' / 'DotWebView2'
+        try:
+            process = subprocess.Popen(
+                [str(self.dot_sender()), str(folder), str(profile)],
+                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                env=core.clean_environment(), creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
+        except OSError as exc:
+            progress.update(status='failed',stage='dot_failed',failed=progress['total'])
+            self.store.log('Dot送信用WebView2を起動できませんでした。'+str(exc))
+        else:
+            self._dot_dispatch = (folder.name,process)
+            progress.update(stage='dot_waiting', dot_updated_at=time.time())
+            progress.pop('dot_dispatch_stage', None)
+            progress.pop('dot_guidance', None)
+            self.store.log('Dotの受付確認を待っています。')
+
+    def dot_window_action(self, command):
+        run = self.active_dot_run()
+        if not run or command.get('run') != run:
+            return
+        progress = self.store.data['generationProgress']
+        folder = dot_images.run_folder(self.store.root, run)
+        if command['action'] == 'show_dot':
+            if progress.get('dot_dispatch_stage') in ('login_required','destination_required','conversation_required'):
+                (folder/'webview-show.request').touch()
+            return
+        if (progress.get('dot_dispatch_stage') != 'not_sent'
+                or progress['status'] != 'running'
+                or any((folder/name).exists() for name in (
+                    'webview-attempt.json','status.json','finished.json','Codex-request.txt'))
+                or any(item.get('result') not in (None,'cancelled') for item in progress['dot_items'])
+                or not any(not item.get('result') and not dot_images.cancelled(folder,item['pose'])
+                           for item in progress['dot_items'])):
+            return
+        dispatch = getattr(self,'_dot_dispatch',None)
+        if dispatch and dispatch[1].poll() is None:
+            return
+        self.start_dot_dispatch(folder, progress)
+        self.store.dirty = True
+
+    def read_dot_status(self, folder, progress):
+        dispatch = getattr(self,'_dot_dispatch',None)
+        live = dispatch and dispatch[0]==folder.name and dispatch[1].poll() is None
+        if dispatch and dispatch[0]==folder.name and not live:
+            self._dot_dispatch = None
+        result = folder/'webview-result.json'
+        if progress['status']=='running' and not (folder/'status.json').exists():
+            try:
+                receipt = dot_images.read(result) if result.is_file() else {}
+            except (OSError, ValueError):
+                receipt = {}
+            stage = receipt.get('stage') if receipt.get('run') == folder.name else None
+            waiting = (None,'connecting','awaiting_setup','login_required','destination_required','conversation_required','sending')
+            expired = result.is_file() and time.time()-result.stat().st_mtime > 660
+            attempted = (folder/'webview-attempt.json').exists()
+            if stage=='cancelled' and not attempted and any(
+                    not item.get('result') and not dot_images.cancelled(folder,item['pose'])
+                    for item in progress['dot_items']):
+                stage='not_sent'
+            if not live and stage in waiting and (dispatch or expired or stage is None):
+                stage = 'not_sent' if result.is_file() and not attempted else 'unknown'
+            if stage and stage != progress.get('dot_dispatch_stage'):
+                progress['dot_dispatch_stage'] = stage
+                if stage == 'submitted':
+                    progress.update(stage='dot_submitted', dot_updated_at=time.time())
+                    progress.pop('dot_guidance', None)
+                    self.store.log('Dotに依頼文が表示されました。')
+                elif stage in ('awaiting_setup','login_required','destination_required','conversation_required'):
+                    progress.update(stage='dot_'+stage)
+                    self.store.log(receipt.get('detail') or 'Dot画面でログインし、画像生成に使うDotを開いてください。', attention=True)
+                elif stage == 'not_sent' and not attempted:
+                    progress.update(stage='dot_not_sent')
+                    self.store.log('Dotへの依頼は未送信です。「Dotへの依頼を再開」を押してください。', attention=True)
+                elif stage in ('connecting','sending'):
+                    progress.update(stage='dot_waiting')
+                elif stage == 'cancelled':
+                    progress.update(stage='dot_failed', status='failed')
+                    progress.pop('dot_guidance', None)
+                    for item in progress['dot_items']:
+                        if not item.get('result'):
+                            item['result'] = 'failed'
+                            progress['failed'] += len(item['angles'])
+                    self.store.log('Dotへ送信する前に終了しました。'+str(receipt.get('detail','')))
+                else:
+                    progress.update(stage='dot_uncertain')
+                    self.store.log('Dotへの送信結果を確認できません。重複を防ぐため再送を保留しています。', attention=True)
+                self.store.dirty = True
+        status_path = folder/'status.json'
+        if not status_path.is_file():
+            return
+        try:
+            status = dot_images.read(status_path)
+        except (OSError,ValueError):
+            return
+        stage = status.get('stage')
+        event = status.get('id')
+        if status.get('run')!=folder.name or not event or event==progress.get('dot_status_id') or stage not in dot_images.STAGES:
+            return
+        progress.update(dot_status_id=event,dot_updated_at=time.time())
+        if progress['status']=='running':
+            progress['stage'] = 'dot_'+stage
+        detail = ' '.join(str(status.get('detail','')).split())[:500]
+        label = dot_images.STAGES[stage] + (' · '+detail if detail else '')
+        self.store.log(label)
+        if stage in ('submitted', 'started'):
+            progress.pop('dot_guidance',None)
+        elif stage=='login_required':
+            progress['dot_guidance'] = '専用のDotウィンドウでログインしてください。'
+        else:
+            progress['dot_guidance'] = '登録済み画像は保持しています。Dotの会話で実行状況を確認してください。'
+        if progress.get('dot_guidance'):
+            self.store.log(progress['dot_guidance'], attention=True)
+        self.store.dirty = True
+
+    def process_dot_images(self, progress):
+        now = time.monotonic()
+        if now < getattr(self, '_dot_next_scan', 0):
+            return
+        self._dot_next_scan = now + 1
+        run = progress['dot_run']
+        folder = dot_images.run_folder(self.store.root, run)
+        receiver = folder/'receiver.json'
+        endpoint = dict(url=self.url+'api/command')
+        if getattr(self, '_dot_receiver', None) != (run,self.url):
+            dot_images.write(receiver,endpoint)
+            self._dot_receiver = (run,self.url)
+        self.read_dot_status(folder,progress)
+        if progress['status'] == 'stopping' and not (folder/'webview-attempt.json').exists():
+            result = folder/'webview-result.json'
+            if result.is_file():
+                receipt = dot_images.read(result)
+                if receipt.get('run') == run and receipt.get('stage') in ('cancelled', 'not_sent'):
+                    progress.update(status='stopped', current=None)
+                    progress.pop('dot_guidance', None)
+                    self.store.dirty = True
+                    return
+        finished_path = folder/'finished.json'
+        finished = finished_path.exists() and dot_images.read(finished_path).get('run') == run
+        for item in progress['dot_items']:
+            if item.get('result'):
+                continue
+            directory = folder/item['dot_id']
+            status_path = directory/'status.json'
+            if dot_images.cancelled(folder, item['pose']):
+                item['result'] = 'cancelled'
+                progress['cancelled'] += len(item['angles'])
+            elif status_path.exists():
+                try:
+                    status = dot_images.read(status_path)
+                    expected = dict(run=run,id=directory.name,pose=item['pose'],angles=item['angles'],status='completed')
+                    if status != expected:
+                        raise ValueError('Dotの画像通知が依頼内容と一致しません')
+                    source = directory/'source.png'
+                    report = dict(started_at_utc=progress['started_at'], prompt=item.get('prompt', ''),
+                                  image_sha256=weights_core.sha(source), regeneration=item.get('regeneration'),
+                                  context=dict(route='dot',pose_id=item['pose']))
+                    core.write_json(directory/'report.json',report)
+                    self.collect_images(item,report,directory,
+                        {angle:directory/'views'/(angle+'.png') for angle in item['angles']})
+                except (OSError,ValueError,KeyError) as exc:
+                    if not finished:
+                        continue
+                    item['result'] = 'failed'
+                    progress['failed'] += len(item['angles'])
+                    self.store.log('Dot画像の取り込みに失敗: '+str(exc))
+                else:
+                    item['result'] = 'completed'
+                    progress['requests_completed'] += 1
+                    progress['completed'] += len(item['angles'])
+                    if not progress.get('dot_guidance'):
+                        progress['stage'] = 'image_saved'
+                    progress['current'] = dict(pose=item['pose'],angle=item['angle'])
+                    if (self.config['symmetry'] and item['pose'].endswith('Left')
+                            and not any(other['pose']==item['pose'] and other.get('result')!='completed'
+                                        for other in progress['dot_items'])
+                            and item['pose'][:-4]+'Right' in self.store.data['poses']):
+                        try:
+                            self.create_mirror(item['pose'],only_missing=item['mirror_missing_only'])
+                            progress['mirrored_completed'] += self.store.data['mirrorResult']['created']
+                        except (OSError,ValueError) as exc:
+                            self.store.log('右表情の反転作成は未完了: '+str(exc))
+            elif finished:
+                item['result'] = 'failed'
+                progress['failed'] += len(item['angles'])
+            else:
+                continue
+            progress['dot_updated_at'] = time.time()
+            self.store.dirty = True
+        if progress['status']=='running' and time.time()-progress.get('dot_updated_at',time.time()) > 300:
+            if progress.get('stage') not in ('dot_unreported','dot_login_required','dot_awaiting_setup','dot_destination_required',
+                    'dot_conversation_required','dot_not_sent','dot_uncertain','dot_quota_exhausted','dot_failed'):
+                progress['stage'] = 'dot_unreported'
+                self.store.log('Dotから5分間進捗報告がありません。内蔵ブラウザーのDot会話で実行状況を確認してください。')
+                self.store.dirty = True
+        if not any(not item.get('result') for item in progress['dot_items']):
+            if progress['cancelled'] and not finished:
+                if progress['status']!='stopping':
+                    progress.update(status='stopping',stage='dot_stopping',stop_at=time.time())
+                    self.store.dirty = True
+                if time.time()-progress['stop_at'] < 90:
+                    return
+                phase = 'stop_unconfirmed'
+            else:
+                phase = 'stopped' if progress['cancelled'] else 'failed' if progress['failed'] else 'completed'
+            progress.update(status=phase,current=None)
+            progress.pop('dot_guidance',None)
+            self.store.dirty = True
+
     def process_generation(self):
         progress = self.store.data.get('generationProgress')
+        if self.active_dot_run():
+            self.process_dot_images(progress)
+            return
+        if progress and progress.get('status')=='stop_unconfirmed':
+            finished = dot_images.run_folder(self.store.root, progress['dot_run'])/'finished.json'
+            if finished.exists() and dot_images.read(finished).get('run')==progress['dot_run']:
+                progress['status'] = 'stopped'
+                self.store.dirty = True
         if self.thread:
             while True:
                 try:
@@ -986,12 +1319,18 @@ end try'''
             if progress and report.get('turn_status')=='completed':
                 progress['requests_completed'] += 1
             processing_error=None
-            if report.get('image_saved') and report.get('turn_status') == 'completed':
+            stopped = job.get('stop_requested')
+            saved = report.get('image_saved') and report.get('turn_status')=='completed'
+            if saved and not stopped:
                 try:
                     self.collect_images(job,report,self.probe.folder)
                 except Exception as exc:
                     processing_error='生成画像の分割・解像度合わせに失敗: '+str(exc)
-            if report.get('image_saved') and report.get('turn_status')=='completed' and not processing_error:
+            if stopped:
+                job['phase'] = 'cancelled'
+                progress['cancelled'] += count
+                progress['status'] = 'queued' if self.pending else 'stopped'
+            elif saved and not processing_error:
                 job['phase'] = 'completed'
                 if progress:
                     progress['completed'] += count
@@ -1469,6 +1808,7 @@ end try'''
             self.store.save()
 
     def discard_interrupted_job(self, option, folder, pending):
+        from . import normal_finish
         if option['operation'] == 'sculpt':
             scene, keys, rows = job_retention.discard_keys(option)
         else:
@@ -1480,6 +1820,7 @@ end try'''
         belongs = lambda value: bool(value) and Path(value).is_relative_to(folder)
         if scene:
             for obj, key in keys:
+                normal_finish.remove(obj, key)
                 obj.shape_key_remove(key)
             shape_revisions.save(scene, rows)
             if belongs(scene.get('facial_forge_last_job')):
@@ -2082,6 +2423,13 @@ end try'''
             self.config['captureReport'] = p.capture_last_report
             self.config['neutralPath'] = str(Path(p.capture_last_report).parent)
             self.store.log(p.capture_status)
+        elif action == 'stop_images':
+            self.stop_images(cmd)
+        elif action == 'dot_images_ready':
+            if cmd.get('run') and self.active_dot_run() == cmd['run']:
+                self._dot_next_scan = 0
+        elif action in ('resume_dot','show_dot'):
+            self.dot_window_action(cmd)
         elif action in ('generate','generate_all','regenerate'):
             self.generation(cmd)
         elif action == 'select_version':
@@ -2341,6 +2689,9 @@ end try'''
             if self.ue_job:
                 raise ValueError('UE撮影の完了を待ってください')
             if self.history_clear_job:raise ValueError('履歴クリアは完了までお待ちください')
+            if self.active_dot_run():
+                self.stop_images(dict(run=self.active_dot_run(),scope='batch'))
+                return
             self.set_credit_recovery(False)
             batch=self.store.data.get('sculptBatch')
             if batch and batch.get('status')=='running':
@@ -2359,6 +2710,7 @@ end try'''
                 codex_sculpt.stop()
             if native_loopcut.active():
                 from loopcut import agent
+                native_loopcut.stop_steering()
                 agent.stop()
             self.store.log('停止を要求しました。処理終了を待っています')
         elif action == 'usage':
@@ -2367,15 +2719,11 @@ end try'''
             self.idle()
             self.codex_path=core.locate_codex()
             self.usage_due=True
-        elif action == 'send':
-            # Steering is restricted to the Forge-owned active job, never another chat.
-            if not native_loopcut.active() or not (self.native_job or self.rig_job):
-                raise ValueError('この入力欄はFacial Forgeの造形実行中の追加指示用です。中断時は再開ボタンを使ってください')
-            from loopcut import agent
-            text=str(cmd.get('text','')).strip()
-            if not text or not agent.send(text):
-                raise ValueError('追加指示を送信できませんでした')
-            self.store.log('造形中のLoopcut会話へ追加指示を送信')
+            self.start_model_catalog()
+        elif action == 'consultation_settings':
+            self.store.data['consultationSettings'] = self.consultation_settings(cmd)
+        elif action in ('consult_codex', 'send'):
+            self.send_prompt(cmd)
         else:
             raise ValueError('未対応の操作: ' + action)
         self.store.dirty=True
@@ -2388,6 +2736,14 @@ end try'''
         if not dataset_warning:
             self.store.sync_mirror_approvals()
         data=self.store.public()
+        data.pop('consultationSession', None)
+        data['consultationBusy'] = self.store.root in self.consultations
+        data['consultationScope'] = hashlib.sha256(str(self.store.root).encode()).hexdigest()
+        data['steeringTarget'] = self.steering_target()
+        data['imageStop'] = self.image_stop_state()
+        if data.get('generationProgress', {}).get('dot_run'):
+            data['generationProgress'] = {key:value for key,value in data['generationProgress'].items()
+                                          if key!='dot_items'}
         data['modelCatalogs'] = core.model_catalogs
         data['modelCatalogStatus'] = self.catalog_status
         data['modelCatalogSource'] = self.catalog_source
@@ -2505,6 +2861,112 @@ end try'''
         except (OSError,ValueError):
             return False
 
+    def steering_target(self):
+        if not self.native_job or self.rig_job or self.native_job.get('phase') != 'running':
+            return None
+        target = native_loopcut.steering_target(self.native_job['id'])
+        return dict(target, pose=self.native_job['pose']) if target else None
+
+    @staticmethod
+    def consultation_settings(settings):
+        model, effort = settings.get('model', ''), settings.get('effort', '')
+        if not isinstance(model, str) or not isinstance(effort, str):
+            raise ValueError('モデルまたはウエイトの形式が不正です。')
+        if model:
+            entry = next((row for row in core.model_catalogs.get('codex', ()) if row['model'] == model), None)
+            if entry is None:
+                raise ValueError('個別相談のモデルを選び直してください。')
+            if effort and (effort not in core.MODEL_EFFORTS or effort not in entry['efforts']):
+                raise ValueError('選択したモデルはこのウエイトに対応していません。')
+        elif effort:
+            raise ValueError('ウエイトを指定するには先にモデルを選択してください。')
+        return dict(model=model, effort=effort)
+
+    def send_prompt(self, command):
+        request = command.get('request_id')
+        if not isinstance(request, str) or not re.fullmatch(r'[0-9a-f-]{36}', request):
+            raise ValueError('送信リクエストの識別子が不正です。')
+        if request in self.prompt_receipts:
+            return
+        if command['action'] == 'consult_codex':
+            self.start_consultation(command)
+        else:
+            target = self.steering_target()
+            if not target or target['id'] != command.get('target'):
+                raise ValueError('造形対象が切り替わりました。対象を確認してから送信してください。')
+            from loopcut import agent
+            text = str(command.get('text', '')).strip()
+            if not text or len(text) > 12000 or not agent.send(text):
+                raise ValueError('造形への追加指示を送信できませんでした。')
+            self.store.log(target['pose']+' の造形へ追加指示を送信')
+        self.prompt_receipts[request] = None
+        if len(self.prompt_receipts) > 256:
+            del self.prompt_receipts[next(iter(self.prompt_receipts))]
+
+    def start_consultation(self, command):
+        text = str(command.get('text', '')).strip()
+        if not text or len(text) > 12000:
+            raise ValueError('個別プロンプトは1〜12000文字で入力してください。')
+        if not Path(self.codex_path or '').is_file():
+            raise ValueError('Codexを検出できません。接続先を再検出してください。')
+        root = self.store.root
+        if root in self.consultations:
+            raise ValueError('このキャラのCodexの返信を待っています。')
+        settings = self.consultation_settings(self.store.data.get('consultationSettings', {}))
+        previous = self.store.data.get('consultationAppliedSettings', {})
+        pose = self.store.data['selected']
+        views = self.store.data['reviews'].get(pose, {}).get('views', {})
+        progress = self.store.data.get('generationProgress') or {}
+        snapshot = dict(pose=pose, names=self.store.data['poses'],
+                        history={angle: dict(versions=len(row['versions']), selected=next(
+                            (i for i, version in enumerate(row['versions'], 1)
+                             if version['id'] == row['selected']), None))
+                            for angle, row in views.items()},
+                        generation={key:progress[key] for key in
+                            ('status','stage','total','completed','failed','cancelled') if key in progress})
+        job = self.native_job or self.rig_job
+        if job:
+            snapshot['running_job'] = {key: job[key] for key in ('pose','phase','operation','kind') if key in job}
+        snapshot['captured_at_utc'] = core.datetime.now(core.timezone.utc).isoformat()
+        folder = self.store.path.parent / 'consultation'
+        folder.mkdir(exist_ok=True)
+        binary, session = self.codex_path, self.store.data.get('consultationSession')
+        if session and any(previous.get(key) and not settings[key] for key in settings):
+            session = None
+            self.store.log('既定の設定を使うため、新しい個別相談を開始します。')
+        result = queue.Queue(maxsize=1)
+
+        def work():
+            try:
+                result.put((True, consultation.ask(binary, folder, session, snapshot, text, **settings)))
+            except subprocess.TimeoutExpired:
+                result.put((False, 'Codexの応答待ちがタイムアウトしました。'))
+            except (OSError, ValueError, RuntimeError) as exc:
+                result.put((False, str(exc)))
+
+        self.consultations[root] = (command['request_id'], result, settings)
+        threading.Thread(target=work, daemon=True).start()
+        self.store.log('Codexへ個別相談（'+(settings['model'] or '既定')+' / '+(settings['effort'] or '既定')+'） → '+text)
+
+    def collect_consultation(self):
+        pending = self.consultations.get(self.store.root)
+        if not pending:
+            return
+        request_id, result, settings = pending
+        try:
+            ok, value = result.get_nowait()
+        except queue.Empty:
+            return
+        del self.consultations[self.store.root]
+        if ok:
+            session, reply = value
+            self.store.data['consultationSession'] = session
+            self.store.data['consultationAppliedSettings'] = settings
+            self.store.log('Codexの返信 → '+reply)
+        else:
+            self.store.log('個別プロンプトのエラー → '+value, attention=True)
+        self.store.data['consultationResult'] = dict(id=request_id, ok=ok)
+
     def tick(self):
         if self.closed:
             return None
@@ -2538,6 +3000,7 @@ end try'''
                             self.publish(context)
                 self.collect_model_catalog()
                 if not self.store.read_only:
+                    self.collect_consultation()
                     self.poll_ue_capture()
                     self.process_generation()
                     self.refresh_usage_if_due()
@@ -2553,7 +3016,7 @@ end try'''
         return .25
 
     def close(self):
-        if self.busy():
+        if self.busy() or any(result.empty() for _, result, _ in self.consultations.values()):
             raise RuntimeError('Facial Forgeの処理が終了してから再読み込みしてください')
         front_preview.close(self)
         self.expression_preview.restore()

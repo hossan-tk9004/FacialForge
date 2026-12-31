@@ -16,7 +16,7 @@ import tomllib
 from datetime import datetime, timezone
 
 
-VERSION = "0.36.0"
+VERSION = "0.37.0"
 AUTO_MODELS = {
     "REFERENCE_IMAGE": ("gpt-6.2-sol", "medium"),
     "MODEL_EDIT": ("gpt-6.2-astra", "high"),

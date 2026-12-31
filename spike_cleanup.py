@@ -1,4 +1,5 @@
 """Conservative fixed-topology repair of isolated Shape Key displacement spikes."""
+import json
 import math
 from pathlib import Path
 from statistics import median
@@ -111,6 +112,19 @@ def run(context, manifest, folder):
     if report['corrected_vertices'] and manifest.get('quality_review'):
         from . import quality_review
         # The prior review receipt no longer describes the repaired coordinates.
-        quality_review.record_review(folder,'needs_review',[],
-            '固定Pythonの局所飛び頂点補正を実施。補正後の5方向を再撮影して確認すること。')
+        receipt = Path(folder) / 'quality-review.json'
+        try:
+            previous = json.loads(receipt.read_text(encoding='utf-8'))
+        except (OSError, ValueError):
+            previous = {}
+        if not isinstance(previous, dict):
+            previous = {}
+        notes = '固定Pythonの局所飛び頂点補正を実施。補正後の5方向を再撮影して確認すること。'
+        prior_notes = previous.get('notes')
+        if isinstance(prior_notes, str) and prior_notes.strip():
+            notes += '\n前回の所見: ' + prior_notes
+        visible_steps = previous.get('visible_steps')
+        if not isinstance(visible_steps, list) or any(not isinstance(step, str) or not step.strip() for step in visible_steps):
+            visible_steps = None
+        quality_review.record_review(folder, 'not_assessed', [], notes, visible_steps=visible_steps)
     return report

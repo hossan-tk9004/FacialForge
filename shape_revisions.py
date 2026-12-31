@@ -235,6 +235,7 @@ def mouth_close_status(scene,targets):
 def derive_mouth_close(context,targets,output):
     """Create a reviewable delta candidate. Existing production and history are retained."""
     import math
+    from . import normal_finish
     targets=list(dict.fromkeys(targets))
     scene=context.scene;status=mouth_close_status(scene,targets)
     if not status['ready']:raise ValueError(status['message'])
@@ -260,14 +261,19 @@ def derive_mouth_close(context,targets,output):
             key.data.foreach_set('co',coords)
             obj.active_shape_key_index=active
         hashes={obj.name:coordinate_hash(key) for obj,key,_ in created}
+        finish = normal_finish.run(context, dict(deformation_targets=targets, shape_key=name))
         record=dict(pose='mouthClose',key=name,objects=list(targets),job=str(folder.resolve()),mode='difference',status='ready',
-                    source_signature=status['signature'],result_hashes=hashes,formula='Basis + jawOpen_mouthClose - jawOpen')
+                    source_signature=status['signature'],result_hashes=hashes,formula='Basis + jawOpen_mouthClose - jawOpen',
+                    normal_finish=finish)
         if initial_production(scene,record):record['status']='applied'
         rows=records(scene)
         rows.append(record)
         save(scene,rows)
     except Exception:
-        for obj,key,active in reversed(created):obj.shape_key_remove(key);obj.active_shape_key_index=active
+        for obj,key,active in reversed(created):
+            normal_finish.remove(obj, key)
+            obj.shape_key_remove(key)
+            obj.active_shape_key_index=active
         raise
     return record
 
@@ -338,9 +344,16 @@ def action_curves(action):
     return [curve for layer in action.layers for strip in layer.strips for bag in getattr(strip,'channelbags',[]) for curve in bag.fcurves]
 
 
-def animated_paths(keys):
+def animated_paths(keys, *, excluding_finish_for=None):
     """Paths owned by this Key, plus driver-variable references from other IDs."""
     import bpy
+    generated = set()
+    if excluding_finish_for is not None:
+        from . import normal_finish
+        for key in keys.key_blocks:
+            modifier = normal_finish.generated_modifier(excluding_finish_for, key)
+            if modifier:
+                generated.update(curve.as_pointer() for curve in normal_finish.modifier_drivers(excluding_finish_for, modifier))
     paths=[];animation=keys.animation_data
     if animation:
         curves=list(animation.drivers)+action_curves(animation.action)
@@ -353,6 +366,7 @@ def animated_paths(keys):
             animation=getattr(block,'animation_data',None)
             if not animation:continue
             for curve in animation.drivers:
+                if curve.as_pointer() in generated:continue
                 for variable in curve.driver.variables:
                     for target in variable.targets:
                         if target.id==keys:paths.append((target,'data_path'))
@@ -362,6 +376,7 @@ def animated_paths(keys):
 
 
 def apply(context,pose,chosen,targets,output,root=None):
+    from . import normal_finish
     scene=context.scene
     option=next((row for row in inventory(scene,pose,targets,root) if row['key']==chosen),None)
     if not option or not option['can_apply']:raise ValueError('現在の対象メッシュに存在する修正版を選択してください。適応済みの本番キーは適応対象ではありません')
@@ -384,7 +399,7 @@ def apply(context,pose,chosen,targets,output,root=None):
                 raise ValueError('旧キーを相対基準に使う別キーがあるため適応できません: '+name+' / '+key.name)
         original=keys.key_blocks.get(pose)
         if candidate==keys.reference_key or original==keys.reference_key:raise ValueError('Basisは本番シェイプへの適応対象にできません')
-        paths=[(owner,attr,getattr(owner,attr)) for owner,attr in animated_paths(keys)]
+        paths=[(owner,attr,getattr(owner,attr)) for owner,attr in animated_paths(keys, excluding_finish_for=obj)]
         canonical_prefix=original.path_from_id() if original else None
         for key in old:
             if key==original:continue
@@ -393,6 +408,8 @@ def apply(context,pose,chosen,targets,output,root=None):
                 raise ValueError('旧修正版にアニメーション参照があります: '+name+' / '+key.name)
         retained=[(owner,attr,path) for owner,attr,path in paths if canonical_prefix and (path==canonical_prefix or path.startswith(canonical_prefix+'.'))]
         plans.append((obj,candidate,original,old,retained))
+    removed_finishes = [(obj, modifier) for obj, _, _, old, _ in plans for key in old
+                        if (modifier := normal_finish.generated_modifier(obj, key))]
     with shape_edit(scene, (plan[0] for plan in plans)):
         removed={}
         for obj,candidate,original,old,paths in plans:
@@ -414,6 +431,9 @@ def apply(context,pose,chosen,targets,output,root=None):
         record=dict(status='applied',pose=pose,key=pose,previous_candidate=chosen,removed=removed,
                     manual_review_required=option.get('manual_review_required',False),manual_review_reason=option.get('manual_review_reason',''))
         core.write_json(Path(output)/'apply.json',record)
+    for obj, modifier in removed_finishes:
+        normal_finish.remove_modifier(obj, modifier)
+    scene.view_layers[0].update()
     return record
 
 
@@ -437,6 +457,7 @@ def history_plan(scene,pose,root=None):
 
 def clear_history(context,pose,output,token,expected,root=None):
     """Deterministic operation called by Loopcut run_python or the verified BlenderMCP."""
+    from . import normal_finish
     scene=context.scene
     planned=history_plan(scene,pose,root)
     if planned!=expected:raise ValueError('履歴シェイプが実行前に変わりました。一覧を確認して再実行してください')
@@ -452,7 +473,7 @@ def clear_history(context,pose,output,token,expected,root=None):
         for key in keys.key_blocks:
             if key not in old and key.relative_key in old:
                 raise ValueError('履歴を相対基準に使う別のキーがあるため削除できません: '+name+' / '+key.name)
-        paths=[getattr(owner,attr) for owner,attr in animated_paths(keys)]
+        paths=[getattr(owner,attr) for owner,attr in animated_paths(keys, excluding_finish_for=obj)]
         for key in old:
             prefix=key.path_from_id()
             if any(path==prefix or path.startswith(prefix+'.') for path in paths):
@@ -460,6 +481,8 @@ def clear_history(context,pose,output,token,expected,root=None):
         plans.append((obj,old))
     record=dict(status='cleared' if planned else 'noop',pose=pose,token=token,removed=planned,
                 removed_count=sum(len(names) for names in planned.values()),scene=scene.name)
+    removed_finishes = [(obj, modifier) for obj, old in plans for key in old
+                        if (modifier := normal_finish.generated_modifier(obj, key))]
     with shape_edit(scene, (obj for obj, _ in plans)):
         for obj,old in plans:
             for key in old:obj.shape_key_remove(key)
@@ -472,4 +495,8 @@ def clear_history(context,pose,output,token,expected,root=None):
             save(scene,rows)
             scene.view_layers[0].update()
         core.write_json(Path(output)/'clear.json',record)
+    for obj, modifier in removed_finishes:
+        normal_finish.remove_modifier(obj, modifier)
+    if removed_finishes:
+        scene.view_layers[0].update()
     return record

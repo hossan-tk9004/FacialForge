@@ -4,7 +4,7 @@
 bl_info = {
     "name": "FacialForge",
     "author": "Facial Reference Project",
-    "version": (0, 36, 0),
+    "version": (0, 37, 0),
     "blender": (4, 2, 0),
     "location": "3D View > Sidebar > Facial Forge",
     "description": "Loopcut HTML workspace for facial references, review and weighted Shape Keys",
@@ -29,7 +29,7 @@ from . import weights_core, weights_ui
 from . import model_handoff
 from . import sculpt_ui, native_loopcut, anatomy_contract, native_sculpt, usage_status, reference_view
 from . import web_state, tile_images, auto_recovery, shape_revisions, model_symmetry, codex_sculpt, history_transport, project_memory, desktop_integration, joint_skinning, symmetry_transfer, quality_review, blender_skills, pose_preview, spike_cleanup, web_workspace
-from . import job_retention
+from . import job_retention, normal_finish
 
 _probe = None
 _thread = None
@@ -504,7 +504,7 @@ def finish_saved_jobs(filepath):
 
 def register():
     global _previews, core, capture, front_preview, symmetry_core, symmetry_ui, weights_core, weights_ui, model_handoff, sculpt_ui, native_loopcut, anatomy_contract, native_sculpt, usage_status, reference_view, CLASSES
-    global web_state, tile_images, auto_recovery, shape_revisions, model_symmetry, codex_sculpt, history_transport, project_memory, desktop_integration, joint_skinning, symmetry_transfer, quality_review, blender_skills, pose_preview, spike_cleanup, job_retention, web_workspace
+    global web_state, tile_images, auto_recovery, shape_revisions, model_symmetry, codex_sculpt, history_transport, project_memory, desktop_integration, joint_skinning, symmetry_transfer, quality_review, blender_skills, pose_preview, spike_cleanup, job_retention, normal_finish, web_workspace
     if web_workspace.active():
         raise RuntimeError('Facial Forgeの処理完了後に再読み込みしてください')
     web_workspace.stop_server()
@@ -560,6 +560,7 @@ def register():
     blender_skills = importlib.reload(blender_skills)
     pose_preview = importlib.reload(pose_preview)
     spike_cleanup = importlib.reload(spike_cleanup)
+    normal_finish = importlib.reload(normal_finish)
     job_retention = importlib.reload(job_retention)
     web_workspace = importlib.reload(web_workspace)
     CLASSES = (capture.CaptureObject, weights_ui.WeightAngle) + BASE_CLASSES + capture.CLASSES[1:] + front_preview.CLASSES + symmetry_ui.CLASSES + model_handoff.CLASSES + weights_ui.CLASSES + native_loopcut.CLASSES + native_sculpt.CLASSES + usage_status.CLASSES + reference_view.CLASSES + web_workspace.CLASSES
