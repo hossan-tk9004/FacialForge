@@ -57,7 +57,7 @@
 3. Sign in through the dedicated window and open the intended Dot. FacialForge remembers this destination. Click **Dot画面を表示** in the log if the window is hidden.
 4. Results appear in the review panel as they arrive. Select earlier versions from each view’s history. The dot-jobs folder retains copies of references and requests.
 
-Use **画像生成の停止** in the expression or batch panel. Dot checks for cancellation between generation and publishing steps. Active work may continue. Stopping before submission affects the whole request.
+Use **画像生成の停止** in the expression panel to stop only that expression, or in the batch panel to stop all remaining work. Other expressions continue even if you stop one before submission. Dot checks for cancellation between generation and publishing steps. Active work may continue.
 
 If the log confirms the request was never sent, click **Dotへの依頼を再開**. If delivery is uncertain, check the Dot conversation first to avoid duplicates.
 
