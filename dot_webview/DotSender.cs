@@ -85,8 +85,11 @@ sealed class DotSender : Form
 
     bool Stopping()
     {
-        // All or partial cancellation before submission invalidates the exported manifest.
-        return File.Exists(Path.Combine(job, "cancel.request.json"));
+        // Dot skips individual poses using the same file before each generation.
+        string path = Path.Combine(job, "cancel.request.json");
+        if (!File.Exists(path)) return false;
+        var request = json.Deserialize<System.Collections.Generic.Dictionary<string, object>>(File.ReadAllText(path));
+        return Equals(request["run"], run) && (bool)request["all"];
     }
 
     static bool IsDot(Uri url)

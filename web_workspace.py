@@ -967,23 +967,47 @@ end try'''
             normalized=folder/'normalized.png'
             images={job['angle']:tile_images.normalize(report['image_path'],normalized)}
         prepared=[]
+        views=self.store.data.get('reviews',{}).get(job['pose'],{}).get('views',{})
         for angle in job['angles']:
             target=self.store.root/'web-generation'/job['pose']/angle/folder.name
-            target.mkdir(parents=True)
-            image=target/(angle+'.png');image.write_bytes(Path(images[angle]).read_bytes())
+            target.mkdir(parents=True, exist_ok=True)
+            image=target/(angle+'.png')
             path=target/'report.json'
+            content=Path(images[angle]).read_bytes()
+            digest=hashlib.sha256(content).hexdigest()
+            versions=views.get(angle,{}).get('versions',[])
+            registered=next((v for v in versions if v['id']==str(path)),None)
+            if registered or path.exists():
+                saved=json.loads(path.read_text(encoding='utf-8'))
+                if (saved.get('source_image_sha256')!=report['image_sha256']
+                        or saved.get('image_sha256')!=digest or weights_core.sha(image)!=digest
+                        or (registered and registered['sha256']!=digest)):
+                    raise ValueError('保存済みの画像履歴と一致しません: '+angle)
+                if registered:
+                    continue
+            else:
+                # A crash may leave an empty folder or a partial, unregistered crop.
+                if image.exists() and not content.startswith(image.read_bytes()):
+                    raise ValueError('保存先に別の画像があります: '+angle)
+                temporary=image.with_suffix('.png.tmp')
+                temporary.write_bytes(content)
+                temporary.replace(image)
             context=dict(report.get('context') or {},angle=angle)
             child=dict(probe_version=core.VERSION,started_at_utc=report['started_at_utc'],context=context,
                 status='ready_to_review',operation='tile_split' if job['kind']=='tile' else 'resize',
                 image_saved=True,generation_event_seen=report.get('generation_event_seen',False),
                 generation_event_origin='source_generation_report',source_generation_report=str(folder/'report.json'),
-                source_image_sha256=report['image_sha256'],image_path=str(image),image_sha256=weights_core.sha(image),
+                source_image_sha256=report['image_sha256'],image_path=str(image),image_sha256=digest,
                 decoded_dimensions=[512,512],regeneration=report.get('regeneration'),prompt=report['prompt'])
-            core.write_json(path,child)
+            if not path.exists():
+                core.write_json(path,child)
             prepared.append((angle,dict(id=str(path),report=str(path),image=str(image),sha256=child['image_sha256'],
                 revision=(report.get('regeneration') or {}).get('revision',0),created=report['started_at_utc'],
                 mirrored=False,neutral_dir=job['neutral_dir'],capture_report=job['capture_report'],resolution=[512,512])))
         # Select only after every requested crop has been saved successfully.
+        if not prepared:
+            # The last add_version may have stopped while exporting the selection.
+            self.store.export_pose(job['pose'])
         for angle,version in prepared:
             self.store.add_version(job['pose'],angle,version)
 
@@ -1020,7 +1044,7 @@ end try'''
             folder = dot_images.run_folder(self.store.root, progress['dot_run'])
             path = folder/'cancel.request.json'
             previous = dot_images.read(path) if path.exists() else dict(all=False, poses=[])
-            dot_images.write(path, dict(run=progress['dot_run'], all=previous['all'] or scope=='batch',
+            dot_images.write(path, dict(run=progress['dot_run'], all=previous['all'] or poses==set(state['poses']),
                                         poses=sorted(poses | set(previous['poses']))))
             for item in progress['dot_items']:
                 if not item.get('result') and item['pose'] in poses:
@@ -1086,8 +1110,10 @@ end try'''
         if (progress.get('dot_dispatch_stage') != 'not_sent'
                 or progress['status'] != 'running'
                 or any((folder/name).exists() for name in (
-                    'webview-attempt.json','cancel.request.json','status.json','finished.json','Codex-request.txt'))
-                or any(item.get('result') for item in progress['dot_items'])):
+                    'webview-attempt.json','status.json','finished.json','Codex-request.txt'))
+                or any(item.get('result') not in (None,'cancelled') for item in progress['dot_items'])
+                or not any(not item.get('result') and not dot_images.cancelled(folder,item['pose'])
+                           for item in progress['dot_items'])):
             return
         dispatch = getattr(self,'_dot_dispatch',None)
         if dispatch and dispatch[1].poll() is None:
@@ -1110,6 +1136,10 @@ end try'''
             waiting = (None,'connecting','awaiting_setup','login_required','destination_required','conversation_required','sending')
             expired = result.is_file() and time.time()-result.stat().st_mtime > 660
             attempted = (folder/'webview-attempt.json').exists()
+            if stage=='cancelled' and not attempted and any(
+                    not item.get('result') and not dot_images.cancelled(folder,item['pose'])
+                    for item in progress['dot_items']):
+                stage='not_sent'
             if not live and stage in waiting and (dispatch or expired or stage is None):
                 stage = 'not_sent' if result.is_file() and not attempted else 'unknown'
             if stage and stage != progress.get('dot_dispatch_stage'):

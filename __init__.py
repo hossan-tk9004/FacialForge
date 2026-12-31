@@ -4,7 +4,7 @@
 bl_info = {
     "name": "FacialForge",
     "author": "Facial Reference Project",
-    "version": (0, 36, 0),
+    "version": (0, 37, 0),
     "blender": (4, 2, 0),
     "location": "3D View > Sidebar > Facial Forge",
     "description": "Loopcut HTML workspace for facial references, review and weighted Shape Keys",
