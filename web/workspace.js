@@ -29,26 +29,46 @@ $('neutralPreview').textContent='正面プレビュー';
 $('neutralPreview').title='現在のBlenderシーンを選択中の撮影対象・範囲で正面から新規撮影して表示します。採用中のNeutral画像は変更しません。';
 $('runModel').textContent='全表情の造形を開始';
 $('runModel').disabled=true;
-$('sendPrompt').textContent='造形実行中の追加指示を送信';
+$('sendPrompt').textContent='送信（個別相談）';
+$('sendPrompt').disabled=true;
+const steerPrompt=document.createElement('button');
+steerPrompt.type='button';
+steerPrompt.className='smallbtn';
+steerPrompt.textContent='送信（現在造形中の追加指示）';
+steerPrompt.disabled=true;
+$('sendPrompt').after(steerPrompt);
+const consultationSettings=document.createElement('span');
+consultationSettings.className='row';
+consultationSettings.innerHTML='<label>相談モデル <select id="consultModel" aria-label="個別相談のモデル"></select></label><label>ウエイト <select id="consultEffort" aria-label="個別相談のウエイト"></select></label>';
+$('savePrompt').after(consultationSettings);
+const promptStatus=document.createElement('span');
+promptStatus.className='hint';
+promptStatus.setAttribute('role','status');
+$('directPrompt').before(promptStatus);
+const promptDrafts=new Map(), promptRequests=new Map(), promptJobs=new Map(), promptEdits=new Map();
+let promptScope, promptSubmitting=false, savingConsultationSettings=false;
 $('executionMode').innerHTML='<option value="loopcut" disabled>Loopcut標準Astra経路</option><option value="codex" selected>CODEXからBlenderMCP経路</option>';
 $('captureUE').disabled=true;
 $('captureUE').title='現在のUEレベルを閉じて撮影します。レベルの未保存の変更は破棄されます。';
 let reportedUEError=null;
-$('directPrompt').placeholder='Facial Forgeの造形実行中に送る追加指示。停止したジョブは「再開」を使用';
+$('directPrompt').placeholder='Codexへの質問・相談を入力';
 document.querySelector('.connections').id='usagePanel';
 const usageRefresh=document.createElement('button');
 usageRefresh.id='usageRefresh';usageRefresh.className='smallbtn';usageRefresh.type='button';usageRefresh.textContent='利用枠更新';
 $('usagePanel').before(usageRefresh);
 document.querySelector('#bottomDock section:first-child h2').textContent='▼ 実行ログ / Loopcut会話';
 document.querySelector('#weightsSection h2').textContent='▼ モデリング時の指示（ウエイト）';
-const oldLog=$('systemLog');
-const selectableLog=document.createElement('textarea');
-selectableLog.id='systemLog';selectableLog.className='log';selectableLog.readOnly=true;
-selectableLog.spellcheck=false;selectableLog.setAttribute('aria-label','実行ログ（選択してコピー可能）');
+const selectableLog=$('systemLog');
+selectableLog.tabIndex=0;
+selectableLog.setAttribute('aria-label','実行ログ（選択してコピー可能）');
 selectableLog.addEventListener('blur',renderLog);
-oldLog.replaceWith(selectableLog);
+selectableLog.addEventListener('keydown',event=>{
+  if((event.ctrlKey||event.metaKey)&&event.key.toLowerCase()==='a'){
+    event.preventDefault();window.getSelection().selectAllChildren(selectableLog);
+  }
+});
 const logActions=document.createElement('div');logActions.className='row compact';
-logActions.innerHTML='<button id="copyLog" class="smallbtn">ログをコピー</button><button id="saveLog" class="smallbtn">TXT保存</button><span class="hint">選択中は表示更新を一時停止</span>';
+logActions.innerHTML='<button id="copyLog" class="smallbtn">ログをコピー</button><button id="saveLog" class="smallbtn">TXT保存</button><button id="resumeDot" class="smallbtn" hidden>Dotへの依頼を再開</button><button id="showDot" class="smallbtn" hidden>Dot画面を表示</button><span class="hint">選択中は表示更新を一時停止</span>';
 selectableLog.after(logActions);
 $('settingsFold').open=false;
 const workFolderRow=document.createElement('div');
@@ -123,12 +143,30 @@ function sizes(){
 sizes();window.addEventListener('resize',sizes);
 
 function renderLog(){
+  const progress=state?.generationProgress;
+  const active=progress?.status==='running'&&progress.dot_run;
+  $('resumeDot').hidden=!(active&&progress.dot_dispatch_stage==='not_sent');
+  $('showDot').hidden=!(active&&['login_required','destination_required','conversation_required'].includes(progress.dot_dispatch_stage));
   const log=$('systemLog');
-  // Keep a live text selection intact during polling.
-  if(document.activeElement===log)return;
+  const selection=window.getSelection();
+  if(selection&&!selection.isCollapsed&&(log.contains(selection.anchorNode)||log.contains(selection.focusNode)))return;
   const chat=state?.chat?.items?.map(i=>`[${i.kind}] ${i.text||i.summary||i.output||i.error||''}`).join('\n')||'';
-  const logText=[...clientNotices.map(notice=>notice.line),...(state?.logs||[])].join('\n')+'\n\n'+chat;
-  if(log.value!==logText){const scroll=log.scrollTop;log.value=logText;log.scrollTop=scroll;}
+  const lines=[...clientNotices.map(notice=>notice.line),...(state?.logs||[])];
+  const logText=lines.join('\n')+'\n\n'+chat;
+  if(log.textContent===logText)return;
+  const attention=new Set(state?.attentionLogs||[]);
+  const fragment=document.createDocumentFragment();
+  for(const [index,line] of lines.entries()){
+    if(index)fragment.append('\n');
+    const row=document.createElement('span');
+    row.textContent=line;
+    if(attention.has(line))row.style.color='#ffe066';
+    fragment.append(row);
+  }
+  fragment.append('\n\n'+chat);
+  const scroll=log.scrollTop;
+  log.replaceChildren(fragment);
+  log.scrollTop=scroll;
 }
 function notify(message){
   const text=message instanceof Error?message.message:message;
@@ -306,12 +344,28 @@ function updateReviewCards(){
   $('reviewAngles').querySelectorAll('[data-review-angle]').forEach(card=>{
     const a=card.dataset.reviewAngle,row=profile.views[a],version=row.versions.find(v=>v.id===row.selected);
     const frame=card.querySelector('.reviewPhoto');
-    if(frame.dataset.version!==row.selected){
-      frame.dataset.version=row.selected;frame.innerHTML=reviewPhotoContents(version?.url,a);frame.setAttribute('aria-busy',String(!!version?.url));initReviewPhotos(frame);initPhotos();
+    const imageKey=JSON.stringify([row.selected,version?.url]);
+    if(frame.dataset.imageKey!==imageKey){
+      frame.dataset.imageKey=imageKey;frame.innerHTML=reviewPhotoContents(version?.url,a);frame.setAttribute('aria-busy',String(!!version?.url));initReviewPhotos(frame);initPhotos();
     }
     card.classList.toggle('approved',row.status==='approved');card.classList.toggle('feedback',row.status==='feedback');
     card.querySelector('[data-review-status]').textContent=pendingVersions.has(selected+'|'+a)?'切替中':row.status==='approved'?(row.approval_inheritance?'✓ 連動承認':'✓ 承認'):row.status==='feedback'?'要修正':'未承認';
-    card.querySelector('[data-version]').value=row.selected;
+    const menu=card.querySelector('select[data-history-angle]');
+    if(document.activeElement!==menu){
+      const signature=JSON.stringify(row.versions.map(v=>[v.id,v.created,v.mirrored,v.operation]));
+      if(menu.dataset.options!==signature){
+        menu.replaceChildren(new Option('画像の履歴',''));
+        row.versions.forEach((v,index)=>menu.add(new Option(
+          `版 ${index+1}${v.operation==='opposite_angle_flip'?'（反対側から反転）':v.mirrored?'（反転）':''} / ${v.created||''}`,v.id)));
+        menu.dataset.options=signature;
+      }
+      if(menu.value!==row.selected)menu.value=row.selected;
+    }
+    const flip=card.querySelector('[data-flip-angle]');
+    if(flip){
+      const opposite=profile.views[OPPOSITE[a]];
+      flip.disabled=state.busy||!opposite?.versions.some(v=>v.id===opposite.selected&&v.url);
+    }
   });
 }
 async function selectHistoryVersion(angle,id){
@@ -363,6 +417,7 @@ function clearPoseSnapshot(data){
   data.referenceImages=null;data.mouthClose=null;data.fixedMirrorAvailable={ready:false,source:null};
 }
 async function selectPose(pose){
+  if(pose===selected)return;
   // Flush captures the old pose's draft synchronously; queued saves retain their order.
   flush();
   const request={pose};pendingPoseSelection=request;
@@ -402,7 +457,7 @@ function renderList(){
     const check=p==='Neutral'?'<span class="poseCheckSpacer"></span>':`<input type="checkbox" data-check-pose="${esc(p)}" aria-label="${esc(p)} を一括造形の対象にする" ${checkedExpressions.has(p)?'checked':''}>`;
     return `<div class="poseCheckRow">${check}<button ${mirrorSource?'title="'+esc(mirrorSource)+'からミラー（非AI）"':''} class="poseItem ${selected===p?'active':''} ${approved?'fullyApproved':''} ${mirrorSource?'mirroredPose':''}" data-pose="${esc(p)}">${url?`<img src="${esc(url)}">`:'<span class="notready">未出力</span>'}<span class="poseApproval"><b>${esc(p)}</b><small>${p==='Neutral'?'Neutral撮影・確認':mirrorSource?'ミラー元：'+esc(mirrorSource):count+'/5 承認'}</small>${p==='Neutral'?'':`<div class="progress" role="progressbar" aria-label="${esc(p)}の画像承認状況" aria-valuemin="0" aria-valuemax="5" aria-valuenow="${count}"><div class="bar" style="width:${100*count/ANGLES.length}%"></div></div>`}</span></button></div>`;
   }).join('');
-  document.querySelectorAll('[data-pose]').forEach(e=>e.onclick=()=>selectPose(e.dataset.pose).catch(notify));
+  $('poseList').querySelectorAll('button.poseItem[data-pose]').forEach(e=>e.onclick=()=>selectPose(e.dataset.pose).catch(notify));
 }
 function renderShapeOptions(){
   const options=state.shapeOptions||[],preferred=state.reviews?.[selected]?.revisionSource;
@@ -429,17 +484,23 @@ function renderDetail(){
     $('expressionFeedback').value=profile.feedback;$('modelMemo').value=profile.memo;
     $('revisionPrompt').value=profile.revisionPrompt||'';
     renderShapeOptions();
-    $('reviewAngles').innerHTML=ANGLES.map((a,i)=>{
+    if($('reviewAngles').dataset.pose!==selected)$('reviewAngles').innerHTML=ANGLES.map((a,i)=>{
       const row=profile.views[a], version=row.versions.find(v=>v.id===row.selected);
       const opposite=OPPOSITE[a], sourceRow=opposite?profile.views[opposite]:null;
       const sourceVersion=sourceRow?.versions.find(v=>v.id===sourceRow.selected);
-      return `<div class="angle ${esc(row.status)}" data-review-angle="${a}"><div class="angleHead"><b>${LABELS[i]}</b><span data-review-status>${row.status==='approved'?(row.approval_inheritance?'✓ 連動承認':'✓ 承認'):row.status==='feedback'?'要修正':'未承認'}</span></div><div class="referenceThumb"><div class="referenceFrame" data-reference-angle="${a}"></div></div>${reviewPhoto(version?.url,a)}<select class="version" data-version="${a}"><option value="">画像の履歴</option>${row.versions.map((v,n)=>`<option value="${esc(v.id)}" ${v.id===row.selected?'selected':''}>版 ${n+1}${v.operation==='opposite_angle_flip'?'（反対側から反転）':v.mirrored?'（反転）':''} / ${esc(v.created||'')}</option>`).join('')}</select><textarea data-feedback="${a}" placeholder="角度別Feedback">${esc(row.feedback)}</textarea><div class="twobuttons"><button data-regen="${a}" class="warn">個別再生成</button>${opposite?`<button data-flip-angle="${a}" title="同じ表情の${LABELS[ANGLES.indexOf(opposite)]}画像を左右反転して、このアングルの新しい版として採用します" ${state.busy||!sourceVersion?.url?'disabled':''}>反対側から反転</button>`:`<button data-approve="${a}" class="ok">承認</button>`}</div>${opposite?`<div class="twobuttons"><button data-approve="${a}" class="ok">承認</button></div>`:''}</div>`;
+      return `<div class="angle ${esc(row.status)}" data-review-angle="${a}"><div class="angleHead"><b>${LABELS[i]}</b><span data-review-status>${row.status==='approved'?(row.approval_inheritance?'✓ 連動承認':'✓ 承認'):row.status==='feedback'?'要修正':'未承認'}</span></div><div class="referenceThumb"><div class="referenceFrame" data-reference-angle="${a}"></div></div>${reviewPhoto(version?.url,a)}<select class="version" data-history-angle="${a}"><option value="">画像の履歴</option>${row.versions.map((v,n)=>`<option value="${esc(v.id)}" ${v.id===row.selected?'selected':''}>版 ${n+1}${v.operation==='opposite_angle_flip'?'（反対側から反転）':v.mirrored?'（反転）':''} / ${esc(v.created||'')}</option>`).join('')}</select><textarea data-feedback="${a}" placeholder="角度別Feedback">${esc(row.feedback)}</textarea><div class="twobuttons"><button data-regen="${a}" class="warn">個別再生成</button>${opposite?`<button data-flip-angle="${a}" title="同じ表情の${LABELS[ANGLES.indexOf(opposite)]}画像を左右反転して、このアングルの新しい版として採用します" ${state.busy||!sourceVersion?.url?'disabled':''}>反対側から反転</button>`:`<button data-approve="${a}" class="ok">承認</button>`}</div>${opposite?`<div class="twobuttons"><button data-approve="${a}" class="ok">承認</button></div>`:''}</div>`;
     }).join('');
     $('weightAngles').innerHTML=ANGLES.map((a,i)=>{
       const row=profile.views[a];return `<div class="angle"><b>${LABELS[i]}</b><div class="weightline"><span>ウエイト</span><input type="range" min="0" max="100" data-weight="${a}:weight" value="${row.priority}"><input type="number" min="0" max="100" data-weight="${a}:weight" value="${row.priority}"></div><textarea data-memo="${a}" placeholder="角度別造形メモ">${esc(row.memo)}</textarea></div>`;
     }).join('');
-    document.querySelectorAll('[data-version]').forEach(e=>e.onchange=()=>e.value&&selectHistoryVersion(e.dataset.version,e.value));
-    document.querySelectorAll('[data-feedback]').forEach(e=>e.oninput=()=>changeProfile(p=>p.views[e.dataset.feedback].feedback=e.value));
+    $('reviewAngles').querySelectorAll('select[data-history-angle]').forEach(e=>{
+      e.onchange=()=>e.value&&selectHistoryVersion(e.dataset.historyAngle,e.value);
+      e.onblur=()=>updateReviewCards();
+    });
+    document.querySelectorAll('[data-feedback]').forEach(e=>{
+      e.value=profile.views[e.dataset.feedback].feedback;
+      e.oninput=()=>changeProfile(p=>p.views[e.dataset.feedback].feedback=e.value);
+    });
     document.querySelectorAll('[data-memo]').forEach(e=>e.oninput=()=>changeProfile(p=>p.views[e.dataset.memo].memo=e.value));
     document.querySelectorAll('[data-weight]').forEach(e=>e.oninput=()=>{
       const[a,k]=e.dataset.weight.split(':');const value=Math.max(0,Math.min(100,Math.round(+e.value||0)));
@@ -456,7 +517,7 @@ function renderDetail(){
     }
   }
   $('reviewAngles').dataset.pose=selected;
-  $('reviewAngles').querySelectorAll('[data-review-angle]').forEach(card=>card.querySelector('.reviewPhoto').dataset.version=profile.views[card.dataset.reviewAngle].selected);
+  updateReviewCards();
   initReviewPhotos();updateReferencePhotos();initPhotos();
   renderStatus();
 }
@@ -484,9 +545,9 @@ function renderMeshes(){
 function renderStatus(){
   const progress=pendingMirror&&state.generationProgress?.operation_id!==pendingMirror.operation_id?pendingMirror:state.generationProgress;
   const busy=state.busy||!!pendingMirror||historyClearPending, mirrorProgress=['mirror','flip_angle','mirror_shape'].includes(progress?.operation);
-  const phaseLabels={queued:'待機列',running:'生成中',stopping:'停止処理中',stopped:'停止',completed:'完了',failed:'エラー',interrupted:'中断'};
+  const phaseLabels={queued:'待機列',running:'生成中',stopping:'停止処理中',stopped:'停止',stop_unconfirmed:'停止確認不能',completed:'完了',failed:'エラー',interrupted:'中断'};
   if(mirrorProgress)Object.assign(phaseLabels,{running:'反転処理中',completed:'反転完了',failed:'反転エラー'});
-  const stageLabels={connecting:'接続中',authenticated:'認証済み',requesting_generation:'生成依頼中',generating:'画像生成中',image_saved:'保存済み',ready_to_display:'保存完了',mirroring:'左右反転・保存中'};
+  const stageLabels={dot_waiting:'Dotへ送信中',dot_started:'Dotで生成中',dot_uncertain:'Dot送信未確認',dot_submitted:'Dotへ依頼済み',dot_login_required:'ログイン待ち',dot_awaiting_setup:'Dot設定待ち',dot_destination_required:'Dotの選択待ち',dot_conversation_required:'Dotの会話準備中',dot_not_sent:'Dot未送信・再開待ち',dot_quota_exhausted:'Dot利用上限で中断',dot_failed:'Dotの実行中断',dot_unreported:'進捗更新なし・Dot実行状態不明',dot_stopping:'Dotの停止確認待ち',connecting:'接続中',authenticated:'認証済み',requesting_generation:'生成依頼中',generating:'画像生成中',image_saved:'保存済み',ready_to_display:'保存完了',mirroring:'左右反転・保存中'};
   $('generationBar').max=Math.max(1,progress?.total||0);
   $('generationBar').value=progress?.completed||0;
   $('generationSpinner').hidden=!busy;
@@ -528,7 +589,7 @@ function renderStatus(){
   $('usagePanel').innerHTML=(usage.windows||[]).map(w=>`<label>${esc(w.label)} / ${w.minutes<1440?w.minutes/60+'時間':w.minutes/1440+'日'}枠：残り${Number(w.remaining_percent).toFixed(0)}%</label><div class="progress"><div class="bar" style="width:${Number(w.remaining_percent)}%"></div></div><label>回復予定：${w.resets_at?esc(new Date(w.resets_at*1000).toLocaleString()):'不明'}</label>`).join('')+`<label>${esc(state.usageStatus||'利用枠未取得')}</label><label>取得：${usage.fetched_at?esc(new Date(usage.fetched_at*1000).toLocaleTimeString()):'未取得'}</label><label>待ち画像：${state.queued}</label><label>処理：${state.busy?'実行中':'待機'}</label><span class="hint">タブを閉じてもLoopcutが動作中なら処理は継続します。</span>`;
   if($('handoffPrompt').value!==(state.handoffPrompt||''))$('handoffPrompt').value=state.handoffPrompt||'';
   $('handoffTargetLabel').textContent=state.handoffPrompt?(state.handoffTarget==='codex'?'CODEX / BlenderMCP向け':'Loopcut向け')+'（出力済み）':'';
-  const block=['resetModelingInstructions','revisionPrompt','revisionSource','reviseShape','rebuildShape','applyRevision','clearShapeHistory','runPoseModel','makePosePrompt','executionMode','makePrompt','generationNote','modelMode','batchNumbers','missingOnly','runSelectedBatches','runAllBatches','batchSelect','generatePose','generatePoseAll','simulateBatch','tileGeneration','regenAll','approveAll','mirrorPose','runModel','neutralPreview','neutralCaptureDetail','loadNeutral','loadDataset','autoCodex','runRigEyes','promptRigEyes','runRigJaw','promptRigJaw'];
+  const block=['resetModelingInstructions','revisionPrompt','revisionSource','reviseShape','rebuildShape','applyRevision','clearShapeHistory','runPoseModel','makePosePrompt','executionMode','makePrompt','generationNote','modelMode','batchNumbers','missingOnly','runSelectedBatches','runAllBatches','batchSelect','generatePose','generatePoseAll','simulateBatch','tileGeneration','symmetryMode','regenAll','approveAll','mirrorPose','runModel','neutralPreview','neutralCaptureDetail','loadNeutral','loadDataset','autoCodex','runRigEyes','promptRigEyes','runRigJaw','promptRigJaw'];
   block.forEach(id=>$(id).disabled=busy);
   if(state.frontPreviewOpen){
     $('neutralPreview').disabled=$('neutralCaptureDetail').disabled=true;
@@ -539,11 +600,11 @@ function renderStatus(){
   }
   $('manualModel').disabled=$('manualEffort').disabled=busy||state.config.modelMode==='AUTO';
   $('imageModelMode').disabled=busy;
-  $('imageManualModel').disabled=$('imageManualEffort').disabled=busy||state.config.imageModelMode==='AUTO';
-  const imageModelError=state.modelSelectionErrors?.REFERENCE_IMAGE;
-  document.querySelectorAll('[data-regen]').forEach(button=>{button.disabled=busy||!!imageModelError;});
+  const dotImageMode=state.config.imageModelMode==='DOT';
+  $('imageManualModel').disabled=$('imageManualEffort').disabled=busy||state.config.imageModelMode!=='MANUAL';
+  const imageModelError=dotImageMode?'':state.modelSelectionErrors?.REFERENCE_IMAGE;
   if(imageModelError){
-    for(const id of ['generatePose','generatePoseAll','regenAll','simulateBatch','runSelectedBatches','runAllBatches'])$(id).disabled=true;
+    for(const id of ['simulateBatch','runSelectedBatches','runAllBatches'])$(id).disabled=true;
     if(!progress)$('generationLabel').textContent=imageModelError;
   }
   const currentPose=state.selected, counterpart=currentPose.endsWith('Left')?currentPose.slice(0,-4)+'Right':currentPose.endsWith('Right')?currentPose.slice(0,-5)+'Left':'';
@@ -622,6 +683,12 @@ function renderStatus(){
   $('makePrompt').disabled=busy||selected==='Neutral'||derived||mirrored;
   $('copyOppositeSettings').disabled=busy||mirrored||!hasPair;
   document.querySelectorAll('#reviewSection button,#reviewSection input,#reviewSection select,#reviewSection textarea,#weightAngles input,#weightAngles textarea').forEach(e=>e.disabled=busy||mirrored);
+  for(const id of ['generatePose','generatePoseAll','regenAll'])$(id).disabled=busy||mirrored||!!imageModelError;
+  document.querySelectorAll('[data-regen]').forEach(button=>{button.disabled=busy||mirrored||!!imageModelError;});
+  const stoppable=state.imageStop;
+  const stopBatch=$('stopImageBatch'),stopPose=$('stopImagePose');
+  if(stopBatch)stopBatch.disabled=!stoppable?.batch;
+  if(stopPose)stopPose.disabled=!stoppable?.poses.includes(selected);
   if(!busy&&!mirrored)document.querySelectorAll('[data-flip-angle]').forEach(e=>{
     const row=state.reviews[selected]?.views[OPPOSITE[e.dataset.flipAngle]];
     e.disabled=!row?.versions.find(v=>v.id===row.selected)?.url;
@@ -641,7 +708,7 @@ function renderStatus(){
   $('resume').disabled=busy||routeUnavailable||!state.currentInterruptedJob;
   $('resumeSculptBatch').hidden=!batchCanContinue;
   $('resumeSculptBatch').disabled=busy||routeUnavailable;
-  $('sendPrompt').disabled=!state.sculptBusy;
+  renderPromptControls();
   if(state.characterSceneConfirmed===false){
     for(const id of ['neutralPreview','neutralCaptureDetail','runModel','runCheckedModel','runPoseModel',
       'runRigEyes','runRigJaw','reviseShape','rebuildShape','mirrorShape','applyRevision','clearShapeHistory',
@@ -686,7 +753,17 @@ function renderSculptStatus(snapshot){
 }
 function renderModelChoices(){
   const source=state.modelCatalogSource;
-  renderModelChoice('REFERENCE_IMAGE',source,'imageModelMode','imageManualModel','imageManualEffort');
+  if(state.config.imageModelMode==='DOT'){
+    $('imageModelMode').value='DOT';
+    for(const [id,label] of [['imageManualModel','-'],['imageManualEffort','-']]){
+      const menu=$(id);
+      const html=`<option>${label}</option>`;
+      if(menu._modelOptions!==html){menu.innerHTML=html;menu._modelOptions=html;}
+      menu.title='';
+    }
+  }else{
+    renderModelChoice('REFERENCE_IMAGE',source,'imageModelMode','imageManualModel','imageManualEffort');
+  }
   renderModelChoice('MODEL_EDIT',source,'modelMode','manualModel','manualEffort');
 }
 function renderModelChoice(stage,route,modeKey,modelKey,effortKey){
@@ -734,6 +811,7 @@ function applySnapshot(next){
   const switched=state&&(next.characterScope!==state.characterScope||next.config.workFolder!==state.config.workFolder||next.config.outputRoot!==state.config.outputRoot);
   if(switched){
     workFolderDraft=null;pendingVersions.clear();checkedExpressions.clear();lastList='';lastDetail='';
+    delete $('reviewAngles').dataset.pose;
     clearTimeout(editTimer);draft={};profileDraft=null;pendingPoseSelection=null;
     $('newCharacter').style.display='none';
   }
@@ -774,9 +852,13 @@ function applySnapshot(next){
 }
 async function poll(){
   if(inFlight)return;inFlight=true;
+  let receivedSnapshot=false;
   try{
-    const response=await fetch('api/state',{signal:AbortSignal.timeout?.(15000)});if(!response.ok)throw Error('未接続');const next=await response.json();transportOK=true;
-    applySnapshot(next);
+    const response=await fetch('api/state',{signal:AbortSignal.timeout?.(15000)});
+    if(!response.ok)throw Error('状態取得に失敗しました（HTTP '+response.status+'）');
+    const next=await response.json();
+    receivedSnapshot=true;
+    transportOK=true;
     for(const result of next.commands||[]){
       const entry=waiting.get(result.id);
       if(!entry)continue;
@@ -786,11 +868,20 @@ async function poll(){
       if(result.ok)entry.resolve(result);
       else entry.reject(Object.assign(new Error(result.error),{logged:true}));
     }
+    applySnapshot(next);
     syncWorkspaceRecovery(next);
     syncInterruptedJobs(next);
     syncUeMetahumanDialog(next.ueCapture);
     if(!usageRequested){usageRequested=true;rawCommand({action:'ui_ready'}).catch(notify);}
   }catch(e){
+    if(receivedSnapshot){
+      lastDetail='';
+      const badge=$('connectionBadge');
+      badge.textContent='● 接続済み — 画面更新エラー';
+      badge.classList.remove('off');
+      notify('画面更新エラー — '+e.message);
+      return;
+    }
     for(const [id,entry] of waiting){
       if(!entry.switching&&!(workspaceLoading.open&&entry.action==='edit'))continue;
       clearTimeout(entry.timer);waiting.delete(id);
@@ -882,6 +973,14 @@ $('revisionSource').onchange=async()=>{changeProfile(p=>p.revisionSource=$('revi
 $('filterPose').oninput=renderList;
 $('reloadPoseImages').onclick=reloadPoseImages;
 $('batchSelect').onchange=()=>{batch=+$('batchSelect').value;selectPose(state.poses[batch*5]);};
+async function stopImages(scope){
+  const run=state?.imageStop?.run;
+  if(!run)return;
+  try{await rawCommand({action:'stop_images',run,scope,pose:selected,character_scope:state.characterScope});}
+  catch(error){notify(error);}
+}
+if($('stopImageBatch'))$('stopImageBatch').onclick=()=>stopImages('batch');
+if($('stopImagePose'))$('stopImagePose').onclick=()=>stopImages('pose');
 function batchAction(){return $('missingOnly').checked?'generate':'generate_all';}
 $('simulateBatch').onclick=()=>act(batchAction(),{batch_ids:String(+$('batchSelect').value+1)});
 $('runSelectedBatches').onclick=()=>act(batchAction(),{batch_ids:$('batchNumbers').value});
@@ -1043,13 +1142,105 @@ $('discardAllJobs').onclick=async()=>{
   if((!jobs.length&&!batch)||!window.confirm(`中断ジョブ ${jobs.length} 件をすべて破棄しますか？${batch?'\n中断中の一括造形も終了します。':''}\nバックアップと途中データが削除され、再開できなくなります。${rigNote}`))return;
   await act('discard_all_jobs',{jobs,batch,confirmed:true});
 };
-$('stopJob').onclick=()=>act('stop');$('usageRefresh').onclick=()=>act('usage');$('sendPrompt').onclick=()=>act('send',{text:$('directPrompt').value});
+function renderPromptControls(){
+  const input=$('directPrompt'), scope=state?.consultationScope;
+  if(scope!==promptScope){
+    if(promptScope)promptDrafts.set(promptScope,input.value);
+    input.value=promptDrafts.get(scope)||'';
+    promptScope=scope;
+  }
+  const request=promptRequests.get(scope);
+  if(request&&state.consultationResult?.id===request.id){
+    if(state.consultationResult.ok&&input.value===request.text&&promptEdits.get(scope)===request.edit){
+      input.value='';
+      promptJobs.delete(scope);
+    }
+    promptRequests.delete(scope);
+  }
+  const target=state?.steeringTarget;
+  const settings=state?.consultationSettings||{};
+  const models=state?.modelCatalogs?.codex||[];
+  const model=settings.model||'', effort=settings.effort||'';
+  const entry=models.find(row=>row.model===model);
+  const labels={low:'低',medium:'中',high:'高',xhigh:'最高',max:'Max',ultra:'Ultra',minimal:'最小',none:'なし'};
+  const missing=state?.projectStatus?.status==='missing';
+  const reason=missing?'作業フォルダを選択してください':
+    request||state?.consultationBusy?'Codexの返信を待っています':
+    !state?.connection?.codex?'Codexに接続できません':
+    model&&(!entry||(effort&&!entry.efforts.includes(effort)))?'個別相談のモデル・ウエイトを選び直してください':'';
+  const modelOptions=['<option value="">既定</option>',...models.map(row=>`<option value="${esc(row.model)}">${esc(row.displayName)}</option>`)];
+  if(model&&!entry)modelOptions.push(`<option value="${esc(model)}" disabled>${esc(model)}（利用不可）</option>`);
+  const validEfforts=entry?.efforts||[];
+  const effortOptions=['<option value="">既定</option>',...validEfforts.map(level=>`<option value="${esc(level)}">${labels[level]}</option>`)];
+  if(effort&&!validEfforts.includes(effort))effortOptions.push(`<option value="${esc(effort)}" disabled>${esc(effort)}（利用不可）</option>`);
+  for(const [id,html,value] of [['consultModel',modelOptions.join(''),model],['consultEffort',effortOptions.join(''),effort]]){
+    const menu=$(id);
+    if(menu._options!==html){menu.innerHTML=html;menu._options=html;}
+    if(menu.value!==value)menu.value=value;
+  }
+  $('consultModel').disabled=missing||savingConsultationSettings;
+  $('consultEffort').disabled=missing||savingConsultationSettings||!entry;
+  const jobLabel=target?`造形中　${target.pose}（${target.model||'不明'} / ${labels[target.effort]||target.effort||'不明'}）`:'追加指示を送れる造形はありません';
+  promptStatus.textContent=[jobLabel,reason].filter(Boolean).join('　');
+  steerPrompt.title=target?'この造形へ入力内容を送ります':jobLabel;
+  const blocked=promptSubmitting||missing||!input.value.trim();
+  steerPrompt.disabled=blocked||!target;
+  $('sendPrompt').disabled=blocked||!!reason||savingConsultationSettings;
+}
+$('directPrompt').oninput=()=>{
+  promptEdits.set(promptScope,(promptEdits.get(promptScope)||0)+1);
+  if(!$('directPrompt').value.trim())promptJobs.delete(promptScope);
+  else if(!promptJobs.has(promptScope))promptJobs.set(promptScope,state?.steeringTarget?.id||null);
+  renderPromptControls();
+};
+async function saveConsultationSettings(model,effort){
+  savingConsultationSettings=true;
+  renderPromptControls();
+  try{await rawCommand({action:'consultation_settings',model,effort});}
+  catch(error){notify(error);}
+  finally{savingConsultationSettings=false;renderPromptControls();}
+}
+$('consultModel').onchange=event=>saveConsultationSettings(event.target.value,'');
+$('consultEffort').onchange=event=>saveConsultationSettings($('consultModel').value,event.target.value);
+$('stopJob').onclick=()=>act('stop');$('usageRefresh').onclick=()=>act('usage');
+async function sendDirectPrompt(steering){
+  const button=steering?steerPrompt:$('sendPrompt');
+  if(button.disabled||promptSubmitting)return;
+  const input=$('directPrompt'), text=input.value, scope=promptScope, edit=promptEdits.get(scope);
+  const target=state?.steeringTarget, character_scope=state?.characterScope, request_id=crypto.randomUUID();
+  if(steering&&(!target||(target.id!==promptJobs.get(scope)&&
+      !window.confirm(`現在の造形「${target.pose}」へ追加指示を送りますか？`))))return;
+  if(!steering)promptRequests.set(scope,{id:request_id,text,edit});
+  promptSubmitting=true;
+  renderPromptControls();
+  try{
+    await rawCommand({action:steering?'send':'consult_codex',text,request_id,target:target?.id,character_scope});
+    if(steering&&scope===promptScope&&input.value===text&&promptEdits.get(scope)===edit){
+      input.value='';
+      promptJobs.delete(scope);
+    }
+  }catch(error){
+    if(!steering)promptRequests.delete(scope);
+    notify(error);
+  }finally{
+    promptSubmitting=false;
+    renderPromptControls();
+  }
+}
+$('sendPrompt').onclick=()=>sendDirectPrompt(false);
+steerPrompt.onclick=()=>sendDirectPrompt(true);
 for(const[id,source]of [['copyPrompt','directPrompt'],['copyHandoff','handoffPrompt']])$(id).onclick=()=>navigator.clipboard.writeText($(source).value).catch(e=>notify('コピー失敗: '+e.message));
 $('savePrompt').onclick=()=>download('facial_forge_instruction.txt',$('directPrompt').value);
 $('copyLog').onmousedown=e=>e.preventDefault();
-$('copyLog').onclick=async()=>{try{await navigator.clipboard.writeText($('systemLog').value);}catch(error){$('systemLog').focus();$('systemLog').select();notify('ログを選択しました。Ctrl+Cでコピーできます。');}};
+$('copyLog').onclick=async()=>{try{await navigator.clipboard.writeText(selectableLog.textContent);}catch(error){selectableLog.focus();window.getSelection().selectAllChildren(selectableLog);notify('ログを選択しました。Ctrl+Cでコピーできます。');}};
 $('saveLog').onmousedown=e=>e.preventDefault();
-$('saveLog').onclick=()=>download('facial_forge_log.txt',$('systemLog').value);
+$('saveLog').onclick=()=>download('facial_forge_log.txt',selectableLog.textContent);
+async function dotWindowAction(action){
+  try{await rawCommand({action,run:state?.generationProgress?.dot_run,character_scope:state?.characterScope});}
+  catch(error){notify(error);}
+}
+$('resumeDot').onclick=()=>dotWindowAction('resume_dot');
+$('showDot').onclick=()=>dotWindowAction('show_dot');
 $('saveHandoff').onclick=()=>download('facial_forge_'+(state.handoffTarget||'modeling')+'_prompt.md',$('handoffPrompt').value);
 // Original three-stage vertical resizing, retained without prototype demo handlers.
 let drag=null;for(const[id,target]of [['modelResize','upperStage'],['dockResize','bottomDock']]){

@@ -4,6 +4,7 @@ import os
 import time
 from contextlib import contextmanager
 from pathlib import Path
+from uuid import uuid4
 
 import bpy
 from . import anatomy_contract, core, model_handoff, weights_core, weights_ui, auto_recovery
@@ -27,6 +28,21 @@ def scoped_environment(values):
 
 def active():
     return _job is not None
+
+
+def steering_target(folder):
+    if not _job or not _job.get('steering_id') or not _job.get('sculpt') or str(_job['folder']) != folder:
+        return None
+    from loopcut import state
+    session = _job['session']
+    if state.session() is not session or not session.get('busy'):
+        return None
+    return dict(id=_job['steering_id'], model=_job['model'], effort=_job['effort'])
+
+
+def stop_steering():
+    if _job:
+        _job['steering_id'] = None
 
 
 def export_chat(folder, session, running=False):
@@ -153,6 +169,7 @@ def dispatch(context, p, folder, current, prompt, model, effort, sculpt=None, im
             state.replace(old)
         raise
     _job = {'folder': folder, 'session': session, 'before': current,
+            'steering_id': uuid4().hex,
             'configured': configured, 'model': model, 'effort': effort,
             'sculpt': sculpt,
             'item_start':item_start,'prior_errors':prior_errors,'last_export': 0,
@@ -319,6 +336,7 @@ def poll():
         if time.monotonic() - job['started'] > (1800 if job.get('sculpt') else 600):
             from loopcut import agent, state
             if state.session() is session:
+                stop_steering()
                 agent.stop()
             p.native_status = '時間上限に到達。Loopcutの停止完了を待っています'
         return 0.5
@@ -408,6 +426,7 @@ class FF_OT_native_stop(bpy.types.Operator):
     def execute(self, context):
         from loopcut import agent, state
         if _job and state.session() is _job['session']:
+            stop_steering()
             agent.stop()
         return {'FINISHED'}
 

@@ -15,5 +15,14 @@
 !/vendor/
 /vendor/*
 !/vendor/blender-skills/
+!/dot_webview/
+/dot_webview/*
+!/dot_webview/DotSender.cs
+!/dot_webview/DotSender.exe
+!/dot_webview/WebView2Loader.dll
+!/dot_webview/Microsoft.Web.WebView2.Core.dll
+!/dot_webview/Microsoft.Web.WebView2.WinForms.dll
+!/dot_webview/LICENSE.txt
+!/dot_webview/NOTICE.txt
 __pycache__/
 *.py[cod]

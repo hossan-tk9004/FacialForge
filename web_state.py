@@ -83,7 +83,7 @@ class Workspace:
                 job['phase'] = 'interrupted'
                 job['error'] = '前回の処理が終了していません。造形は保存状態を確認して再開してください。'
         progress=self.data.get('generationProgress')
-        if progress and progress.get('status') in BUSY:
+        if progress and progress.get('status') in BUSY and not progress.get('dot_run'):
             progress.update(status='interrupted',current=None)
         batch=self.data.get('sculptBatch')
         if batch and batch.get('status') in ('running','stopping'):
@@ -107,9 +107,14 @@ class Workspace:
         return self.data['reviews'].setdefault(pose, dict(feedback='', memo='',
                 views={a: view_defaults(a) for a in ANGLES}))
 
-    def log(self, message):
-        self.data['logs'].insert(0, time.strftime('%H:%M:%S') + '  ' + str(message))
+    def log(self, message, attention=False):
+        line = time.strftime('%H:%M:%S') + '  ' + str(message)
+        self.data['logs'].insert(0, line)
         del self.data['logs'][160:]
+        if attention:
+            lines = self.data.setdefault('attentionLogs', [])
+            lines.insert(0, line)
+            del lines[160:]
         self.dirty = True
 
     def copy_opposite_settings(self, pose):
