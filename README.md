@@ -1,7 +1,7 @@
 # FacialForge
 
 - AI assisted with the draft. The creator is responsible for final proofreading and prepared the table of contents.
-- **v0.36.0 Public Beta** · [日本語](README/README.ja.md)
+- **v0.37.0 Public Beta** · [日本語](README/README.ja.md)
 - Screenshots show the Japanese UI. The translated control names below include the on-screen labels where they help you find a button.
 
 ## Contents
@@ -38,7 +38,7 @@
 #### Why use Loopcut?
 
 - Send prompts directly from the Blender interface while looking at your model.
-- Send follow-up instructions from FacialForge while a sculpt is running. [Sending follow-up instructions](README/Features.md#send-follow-up-instructions-in-loopcut)
+- Send follow-up instructions from FacialForge while a sculpt is running. [Sending follow-up instructions](README/Features.md#prompt)
 - The agent uses Loopcut's built-in tools to inspect the scene, edit meshes, and check the viewport without going through BlenderMCP.
 - One goal of adding this route was to reduce token use by reducing exchanges between the agent and Blender.
 
@@ -61,7 +61,7 @@
 
 ## Installation
 
-1. Download `FacialForge-0.36.0.zip` from **Assets**. [GitHub Releases](https://github.com/hossan-tk9004/FacialForge/releases)
+1. Download `FacialForge-0.37.0.zip` from **Assets**. [GitHub Releases](https://github.com/hossan-tk9004/FacialForge/releases)
 2. In Blender or Loopcut, open **Edit → Preferences → Add-ons**. Open the menu in the upper-right corner and choose **Install from Disk...** to select the ZIP.
 
    ![The Add-ons menu in Blender with Install from Disk visible](README/images/install.png)
@@ -133,6 +133,7 @@
 
 ### Generate and approve expression images
 
+- Choose **自動** or **手動** for Codex, or **dot経由** for Dot. [Set up Dot and stop image generation](README/Features.md#dot)
 - These images show the sculpting agent how the expression should look on your character.
 - Select an expression and click **Generate Missing Images for This Expression** (この表情の未生成画像を生成).
 - Use **画像生成設定・バッチ操作** to generate multiple expressions in batches.
@@ -167,8 +168,10 @@
 - [Choose separate AI models for image generation and sculpting](README/Features.md#choose-ai-models)
   - Automatic mode uses the latest supported Sol at **Medium** for image generation and Astra at **High** for sculpting. You can select Astra **Medium** manually.
 - [Duplicate a character's settings, approvals, and image history](README/Features.md#duplicate-a-character)
+- [Ask Codex a question or send instructions to an active sculpt](README/Features.md#prompt)
 
 ## License
 
 - FacialForge is licensed under **GPL-3.0-or-later**. [License](LICENSE)
 - The bundled Blender Agent Skills are licensed under **MIT**. [License](vendor/blender-skills/LICENSE) · [Upstream details](vendor/blender-skills/UPSTREAM.json)
+- Bundled Microsoft WebView2 components have their own [license](dot_webview/LICENSE.txt) and [notices](dot_webview/NOTICE.txt).

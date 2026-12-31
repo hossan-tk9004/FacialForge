@@ -1,7 +1,7 @@
 # FacialForge
 
 - 本文はAIで下書きし、制作者が最終校正を行います。目次は制作者が設定しました。
-- **v0.36.0 Public Beta** · [English](../README.md)
+- **v0.37.0 Public Beta** · [English](../README.md)
 
 ## 目次
 
@@ -38,7 +38,7 @@
 #### Loopcut経由で使う意図
 
 - Blenderの画面でモデルを見ながら、AIに直接プロンプトを送れます。
-- 造形中も、FacialForgeから「唇の厚みを保って」などの[追加指示](Features.ja.md#loopcutで造形中に追加指示を送る)を送れます。
+- 造形中も、FacialForgeから「唇の厚みを保って」などの[追加指示](Features.ja.md#prompt)を送れます。
 - AIはBlenderMCPを介さず、Loopcut内蔵のツールでBlenderを直接操作します。シーンを調べ、メッシュを編集し、ビューポートで結果を確認できます。
 - AIとBlenderのやり取りを減らし、トークン消費を抑えることも導入の狙いです。
 
@@ -61,7 +61,7 @@
 
 ## インストール方法
 
-1. [GitHub Releases](https://github.com/hossan-tk9004/FacialForge/releases) の **Assets** から `FacialForge-0.36.0.zip` を入手します。
+1. [GitHub Releases](https://github.com/hossan-tk9004/FacialForge/releases) の **Assets** から `FacialForge-0.37.0.zip` を入手します。
 2. BlenderまたはLoopcutで **Edit → Preferences → Add-ons** を開き、右上の **⌄ → Install from Disk...** からZIPを選びます。
 
    ![BlenderのAdd-ons画面。右上のメニューにあるInstall from Diskを選択](images/install.png)
@@ -134,6 +134,7 @@
 
 ### 表情画像を生成・承認する
 
+- **画像生成** で **自動**・**手動**（Codex）または **dot経由** を選びます。[Dotの初期設定と停止方法](Features.ja.md#dot)
 - 対象キャラの表情画像を作り、造形AIに見た目のお手本を渡します。
 - 表情一覧で作りたい表情を選び、**この表情の未生成画像を生成** を押します。
 - 複数表情は **画像生成設定・バッチ操作** でまとめて生成できます。
@@ -170,8 +171,10 @@
 - [画像生成とモデル編集のAIを選ぶ](Features.ja.md#画像生成とモデル編集のaiを選ぶ)
   - 自動では画像生成に最新の対応Sol **中**、モデル編集に最新の対応Astra **高** を使います。Astra **中** は手動で選べます。
 - [キャラクターの設定・承認済み画像・履歴を複製する](Features.ja.md#キャラクターを複製する)
+- [Codexへの個別相談と造形への追加指示](Features.ja.md#prompt)
 
 ## ライセンス
 
 - FacialForge本体は **GPL-3.0-or-later** です。[本体のライセンス](../LICENSE)
 - 同梱のBlender Agent Skillsは **MIT** です。[ライセンス](../vendor/blender-skills/LICENSE) · [取り込み元](../vendor/blender-skills/UPSTREAM.json)
+- 同梱のMicrosoft WebView2コンポーネントの[ライセンス](../dot_webview/LICENSE.txt)と[通知事項](../dot_webview/NOTICE.txt)を参照してください。
